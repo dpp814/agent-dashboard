@@ -1625,8 +1625,7 @@ function upsert<T extends { id: string }>(rows: T[], row: T): T[] {
 function normalizeAgents(rows: AgentStatus[]): AgentStatus[] {
   const visible = rows
     .filter((agent) => isVisibleAgent(agent, rows))
-    .filter((agent) => !isCodexPidDuplicate(agent, rows))
-    .map((agent) => toVisibleAgent(agent, rows));
+    .filter((agent) => !isCodexPidDuplicate(agent, rows));
   return visible.map((agent) => ({ ...agent, name: displayName(agent, visible) }));
 }
 
@@ -1707,22 +1706,6 @@ function isVisibleAgent(agent: AgentStatus, rows?: AgentStatus[]): boolean {
   return isBaseVisibleAgent(agent);
 }
 
-function toVisibleAgent(agent: AgentStatus, rows: AgentStatus[]): AgentStatus {
-  const codexSession = isCodexPidFallback(agent) ? latestCodexSessionForPid(agent, rows) : undefined;
-  if (codexSession) {
-    return {
-      ...agent,
-      task: codexSession.task ?? agent.task,
-      currentTool: codexSession.status === 'running' ? codexSession.currentTool ?? agent.currentTool : agent.currentTool,
-      waitingFor: codexSession.status === 'waiting_approval' || codexSession.status === 'waiting_input'
-        ? codexSession.waitingFor ?? agent.waitingFor
-        : agent.waitingFor,
-      lastResult: codexSession.lastResult ?? agent.lastResult
-    };
-  }
-  return agent;
-}
-
 function isBaseVisibleAgent(agent: AgentStatus): boolean {
   if (isStaleCodexSession(agent)) return false;
   return agent.status === 'running' ||
@@ -1746,41 +1729,11 @@ function isCodexPidDuplicate(agent: AgentStatus, rows: AgentStatus[]): boolean {
     if (candidate.provider !== 'codex' || candidate.id === agent.id || candidate.providerInstanceId === agent.providerInstanceId) {
       return false;
     }
+    if (candidate.metadata?.discoveryMissing || candidate.status === 'idle') return false;
     const pids = candidate.metadata?.pids;
     return Array.isArray(pids) && pids.some((pid) => Number(pid) === agentPid);
   });
-  return explicitDuplicate || hiddenCodexPidsForWorkspace(agent, rows).some((candidate) => candidate.id === agent.id);
-}
-
-function hiddenCodexPidsForWorkspace(agent: AgentStatus, rows: AgentStatus[]): AgentStatus[] {
-  const livePids = liveCodexPidsForWorkspace(agent, rows);
-  const replacingSessions = visibleCodexSessionsForWorkspace(agent, rows);
-  return livePids.slice(0, Math.min(livePids.length, replacingSessions.length));
-}
-
-function visibleCodexSessionsForWorkspace(agent: AgentStatus, rows: AgentStatus[]): AgentStatus[] {
-  return rows
-    .filter(isCodexSessionAgent)
-    .filter(isBaseVisibleAgent)
-    .filter((candidate) => isSameCodexWorkspace(agent, candidate))
-    .sort(recentAgentFirst);
-}
-
-function liveCodexPidsForWorkspace(agent: AgentStatus, rows: AgentStatus[]): AgentStatus[] {
-  return rows
-    .filter(isCodexPidFallback)
-    .filter((candidate) => candidate.status === 'running')
-    .filter((candidate) => isSameCodexWorkspace(agent, candidate))
-    .sort((a, b) => Number(a.providerInstanceId) - Number(b.providerInstanceId));
-}
-
-function latestCodexSessionForPid(agent: AgentStatus, rows: AgentStatus[]): AgentStatus | undefined {
-  return rows
-    .filter(isCodexSessionAgent)
-    .filter((candidate) => Boolean(candidate.task))
-    .filter((candidate) => isSameCodexWorkspace(agent, candidate))
-    .filter((candidate) => !agent.startedAt || !candidate.startedAt || Date.parse(candidate.startedAt) >= Date.parse(agent.startedAt))
-    .sort(recentAgentFirst)[0];
+  return explicitDuplicate;
 }
 
 function isCodexPidFallback(agent: AgentStatus): boolean {
@@ -1789,26 +1742,6 @@ function isCodexPidFallback(agent: AgentStatus): boolean {
 
 function isCodexSessionAgent(agent: AgentStatus): boolean {
   return agent.provider === 'codex' && !/^\d+$/.test(agent.providerInstanceId);
-}
-
-function isSameCodexWorkspace(agent: AgentStatus, candidate: AgentStatus): boolean {
-  return Boolean(agent.cwd) &&
-    pathsOverlap(normalizedPath(agent.cwd), normalizedPath(candidate.cwd));
-}
-
-function recentAgentFirst(a: AgentStatus, b: AgentStatus): number {
-  return b.updatedAt.localeCompare(a.updatedAt) ||
-    (b.startedAt ?? '').localeCompare(a.startedAt ?? '') ||
-    a.providerInstanceId.localeCompare(b.providerInstanceId);
-}
-
-function normalizedPath(path?: string): string {
-  return path?.replace(/\\/g, '/').replace(/\/+$/, '') ?? '';
-}
-
-function pathsOverlap(left: string, right: string): boolean {
-  return Boolean(left) && Boolean(right) &&
-    (left === right || left.startsWith(`${right}/`) || right.startsWith(`${left}/`));
 }
 
 function displayName(agent: AgentStatus, rows: AgentStatus[]): string {
@@ -1879,6 +1812,9 @@ function formatDuration(start?: string, end?: string) {
 }
 
 function formatActiveDuration(agent: AgentStatus) {
+  if (agent.provider === 'codex' && agent.finishedAt && typeof agent.metadata?.turnStartedAt === 'string') {
+    return `用时 ${formatDuration(agent.metadata.turnStartedAt, agent.finishedAt)}`;
+  }
   if (agent.activeSince) {
     const label = agent.status === 'waiting_approval' || agent.status === 'waiting_input' ? '候令' : '修行';
     return `${label} ${formatDuration(agent.activeSince, agent.finishedAt)}`;

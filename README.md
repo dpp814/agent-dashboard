@@ -229,6 +229,14 @@ Claude hook events:
 - `StopFailure`
 - `SessionEnd`
 
+On Linux/WSL, live Codex cards also read the rollout JSONL files held open by each
+Codex process. This supports the `task_started`, `task_complete` and
+`item_completed` records observed in Codex 0.163.0. Cards use the actual session
+ID and turn start time; completed turns show as waiting for input. Launcher
+processes, internal subagents and processes without a readable session do not
+create extra active cards. Sessions are never matched by workspace alone.
+This fallback updates live cards; history and approval events still use hooks.
+
 Codex hook events:
 
 - `PermissionRequest`

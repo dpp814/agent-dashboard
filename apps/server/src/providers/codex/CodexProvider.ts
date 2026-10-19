@@ -3,55 +3,71 @@ import type { AgentInstance, AgentStatus } from '@agent-monitor/shared';
 import type { AgentProvider } from '../AgentProvider.js';
 import { listProcesses, type ProcessRow } from '../../util/ps.js';
 import { stableId } from '../../util/ids.js';
+import { CodexTranscriptReader, codexTranscriptPaths } from '../../util/codexTranscript.js';
 
 export class CodexProvider implements AgentProvider {
   type = 'codex' as const;
   private cache = new Map<string, AgentStatus>();
+  private transcripts = new CodexTranscriptReader();
   private seenCounts = new Map<string, number>();
 
   async discover(): Promise<AgentInstance[]> {
     const now = new Date().toISOString();
     const rows = await listProcesses();
     const rawCodexRows = rows.filter((row) => isCodexCliProcess(row.command) && !isStoppedProcess(row));
-    const nativeParentIds = new Set(
-      rawCodexRows
-        .filter((row) => /@openai\/codex|codex-linux|codex-[a-z0-9_-]+/i.test(row.command))
-        .map((row) => row.ppid)
-        .filter((ppid): ppid is number => typeof ppid === 'number')
-    );
-    const codexRows = rawCodexRows.filter((row) => !/^node\b/.test(row.command) || !nativeParentIds.has(row.pid));
+    const nativeParentIds = new Set(rawCodexRows
+      .filter((row) => !isNodeLauncher(row.command))
+      .map((row) => `${row.source}:${row.ppid}`));
+    const codexRows = rawCodexRows.filter((row) =>
+      !isNodeLauncher(row.command) || !nativeParentIds.has(`${row.source}:${row.pid}`));
     const grouped = groupCodexRows(codexRows);
+    const transcriptPaths = new Set<string>();
     const seen = new Set<string>();
 
     for (const group of grouped) {
-      const providerInstanceId = group.providerInstanceId;
       const row = group.representative;
-      const id = stableId(this.type, providerInstanceId);
-      seen.add(id);
-      const seenCount = (this.seenCounts.get(id) ?? 0) + 1;
-      this.seenCounts.set(id, seenCount);
-      if (isPidFallback(providerInstanceId) && seenCount < 2) continue;
-      const existing = this.cache.get(id);
-      this.cache.set(id, {
-        id,
-        provider: this.type,
-        providerInstanceId,
-        name: existing?.name ?? codexName(providerInstanceId, row.pid),
-        cwd: codexCwd(group.rows),
-        pid: row.pid,
-        status: 'running',
-        task: existing?.task,
-        currentTool: existing?.currentTool,
-        startedAt: existing?.startedAt ?? now,
-        updatedAt: now,
-        metadata: {
-          command: row.command,
-          pids: group.rows.map((item) => item.pid),
-          stats: group.rows.map((item) => item.stat).filter(Boolean),
-          processCount: group.rows.length
-        }
+      const paths = group.rows.flatMap((item) => item.source !== 'windows' ? codexTranscriptPaths(item.pid) : []);
+      for (const path of paths) transcriptPaths.add(path);
+      const sessions = [...new Set(paths)].flatMap((path) => {
+        const session = this.transcripts.read(path);
+        return session ? [session] : [];
       });
+      // A shared app-server can own several independent threads.
+      for (const session of sessions.length ? sessions : [undefined]) {
+        const providerInstanceId = session?.providerInstanceId ?? group.providerInstanceId;
+        const id = stableId(this.type, providerInstanceId);
+        seen.add(id);
+        const seenCount = (this.seenCounts.get(id) ?? 0) + 1;
+        this.seenCounts.set(id, seenCount);
+        if (isPidFallback(providerInstanceId) && seenCount < 2) continue;
+        const existing = this.cache.get(id);
+        this.cache.set(id, {
+          id,
+          provider: this.type,
+          providerInstanceId,
+          name: existing?.name ?? codexName(providerInstanceId, row.pid),
+          cwd: session?.cwd ?? codexCwd(group.rows),
+          pid: row.pid,
+          status: session?.status ?? 'idle',
+          task: session?.task,
+          currentTool: session?.currentTool,
+          activeSince: session?.activeSince,
+          finishedAt: session?.finishedAt,
+          lastResult: session?.lastResult,
+          startedAt: session?.startedAt ?? existing?.startedAt ?? now,
+          updatedAt: session?.updatedAt ?? now,
+          metadata: {
+            command: row.command,
+            pids: group.rows.map((item) => item.pid),
+            stats: group.rows.map((item) => item.stat).filter(Boolean),
+            processCount: group.rows.length,
+            turnStartedAt: session?.turnStartedAt,
+            statusSource: session ? 'transcript' : 'process'
+          }
+        });
+      }
     }
+    this.transcripts.retain(transcriptPaths);
 
     for (const [id, agent] of this.cache) {
       if (!seen.has(id) && !['finished', 'error'].includes(agent.status)) {
@@ -81,11 +97,14 @@ export class CodexProvider implements AgentProvider {
   }
 }
 
+function isNodeLauncher(command: string): boolean {
+  return /^\S*node(?:\.exe)?\s/i.test(command);
+}
+
 function isCodexCliProcess(command: string): boolean {
   if (/agent-monitor/i.test(command)) return false;
-  if (/^\S*node\s+\S*\/bin\/codex(\s|$)/.test(command)) return true;
-  if (/^\S*\/bin\/codex(\s|$)/.test(command)) return true;
-  return /^codex(\s|$)/.test(command);
+  if (/^\S*node\s+\S*\/bin\/codex(?:\.js)?(\s|$)/.test(command)) return true;
+  return /^(?:\S*\/)?codex(\s|$)/.test(command);
 }
 
 function isStoppedProcess(row: ProcessRow): boolean {

@@ -43,14 +43,29 @@ export class StateStore {
 
   upsertDiscovered(agent: AgentStatus): { agent: AgentStatus; changed: boolean } {
     const previous = this.agents.get(agent.id);
+    const codexDiscovery = agent.provider === 'codex' && Boolean(agent.metadata?.statusSource);
+    const keepHookState = codexDiscovery && previous &&
+      previous.metadata?.statusSource === 'hook' &&
+      !previous.metadata?.discoveryMissing &&
+      (agent.metadata?.statusSource === 'process' || Date.parse(previous.updatedAt) > Date.parse(agent.updatedAt));
     const merged = {
       ...agent,
       startedAt: previous?.startedAt ?? agent.startedAt,
-      task: agent.task ?? previous?.task,
-      currentTool: agent.currentTool ?? previous?.currentTool,
-      lastResult: previous?.lastResult,
-      activeSince: agent.activeSince ?? previous?.activeSince,
-      approval: previous?.approval
+      task: codexDiscovery ? agent.task : agent.task ?? previous?.task,
+      currentTool: codexDiscovery ? agent.currentTool : agent.currentTool ?? previous?.currentTool,
+      lastResult: codexDiscovery ? agent.lastResult ?? previous?.lastResult : previous?.lastResult,
+      activeSince: codexDiscovery ? agent.activeSince : agent.activeSince ?? previous?.activeSince,
+      approval: previous?.approval,
+      ...(keepHookState ? {
+        status: previous.status,
+        task: previous.task,
+        currentTool: previous.currentTool,
+        waitingFor: previous.waitingFor,
+        activeSince: previous.activeSince,
+        finishedAt: previous.finishedAt,
+        updatedAt: previous.updatedAt,
+        metadata: { ...agent.metadata, statusSource: 'hook' }
+      } : {})
     };
     const changed = !previous || comparableAgent(previous) !== comparableAgent(merged);
     this.agents.set(agent.id, merged);
@@ -139,7 +154,6 @@ export class StateStore {
       agents: agents
         .filter((agent) => !isCodexPidDuplicate(agent, this.agents))
         .filter((agent) => isVisibleAgent(agent, this.agents))
-        .map((agent) => toVisibleAgent(agent, this.agents))
         .map((agent, _, visibleAgents) => ({ ...agent, name: displayName(agent, visibleAgents) }))
         .sort((a, b) => b.updatedAt.localeCompare(a.updatedAt)),
       approvals: this.db.listApprovals(),
@@ -341,22 +355,6 @@ function isVisibleAgent(agent: AgentStatus, agents?: Map<string, AgentStatus>): 
   return isBaseVisibleAgent(agent);
 }
 
-function toVisibleAgent(agent: AgentStatus, agents: Map<string, AgentStatus>): AgentStatus {
-  const codexSession = isCodexPidFallback(agent) ? latestCodexSessionForPid(agent, agents) : undefined;
-  if (codexSession) {
-    return {
-      ...agent,
-      task: codexSession.task ?? agent.task,
-      currentTool: codexSession.status === 'running' ? codexSession.currentTool ?? agent.currentTool : agent.currentTool,
-      waitingFor: codexSession.status === 'waiting_approval' || codexSession.status === 'waiting_input'
-        ? codexSession.waitingFor ?? agent.waitingFor
-        : agent.waitingFor,
-      lastResult: codexSession.lastResult ?? agent.lastResult
-    };
-  }
-  return agent;
-}
-
 function isBaseVisibleAgent(agent: AgentStatus): boolean {
   if (isStaleCodexSession(agent)) return false;
   return ['running', 'waiting_approval', 'waiting_input', 'error'].includes(agent.status);
@@ -411,41 +409,11 @@ function isCodexPidDuplicate(agent: AgentStatus, agents: Map<string, AgentStatus
     if (candidate.provider !== 'codex' || candidate.id === agent.id || candidate.providerInstanceId === agent.providerInstanceId) {
       return false;
     }
+    if (candidate.metadata?.discoveryMissing || candidate.status === 'idle') return false;
     const pids = candidate.metadata?.pids;
     return Array.isArray(pids) && pids.some((pid) => Number(pid) === agentPid);
   });
-  return explicitDuplicate || hiddenCodexPidsForWorkspace(agent, agents).some((candidate) => candidate.id === agent.id);
-}
-
-function hiddenCodexPidsForWorkspace(agent: AgentStatus, agents: Map<string, AgentStatus>): AgentStatus[] {
-  const livePids = liveCodexPidsForWorkspace(agent, agents);
-  const replacingSessions = visibleCodexSessionsForWorkspace(agent, agents);
-  return livePids.slice(0, Math.min(livePids.length, replacingSessions.length));
-}
-
-function visibleCodexSessionsForWorkspace(agent: AgentStatus, agents: Map<string, AgentStatus>): AgentStatus[] {
-  return [...agents.values()]
-    .filter(isCodexSessionAgent)
-    .filter(isBaseVisibleAgent)
-    .filter((candidate) => isSameCodexWorkspace(agent, candidate))
-    .sort(recentAgentFirst);
-}
-
-function liveCodexPidsForWorkspace(agent: AgentStatus, agents: Map<string, AgentStatus>): AgentStatus[] {
-  return [...agents.values()]
-    .filter(isCodexPidFallback)
-    .filter((candidate) => candidate.status === 'running')
-    .filter((candidate) => isSameCodexWorkspace(agent, candidate))
-    .sort((a, b) => Number(a.providerInstanceId) - Number(b.providerInstanceId));
-}
-
-function latestCodexSessionForPid(agent: AgentStatus, agents: Map<string, AgentStatus>): AgentStatus | undefined {
-  return [...agents.values()]
-    .filter(isCodexSessionAgent)
-    .filter((candidate) => Boolean(candidate.task))
-    .filter((candidate) => isSameCodexWorkspace(agent, candidate))
-    .filter((candidate) => !agent.startedAt || !candidate.startedAt || Date.parse(candidate.startedAt) >= Date.parse(agent.startedAt))
-    .sort(recentAgentFirst)[0];
+  return explicitDuplicate;
 }
 
 function isCodexPidFallback(agent: AgentStatus): boolean {
@@ -454,17 +422,6 @@ function isCodexPidFallback(agent: AgentStatus): boolean {
 
 function isCodexSessionAgent(agent: AgentStatus): boolean {
   return agent.provider === 'codex' && !/^\d+$/.test(agent.providerInstanceId);
-}
-
-function isSameCodexWorkspace(agent: AgentStatus, candidate: AgentStatus): boolean {
-  return Boolean(agent.cwd) &&
-    pathsOverlap(normalizedPath(agent.cwd), normalizedPath(candidate.cwd));
-}
-
-function recentAgentFirst(a: AgentStatus, b: AgentStatus): number {
-  return b.updatedAt.localeCompare(a.updatedAt) ||
-    (b.startedAt ?? '').localeCompare(a.startedAt ?? '') ||
-    a.providerInstanceId.localeCompare(b.providerInstanceId);
 }
 
 function normalizedPath(path?: string): string {
@@ -508,7 +465,14 @@ function workspaceName(agent: AgentStatus): string {
 
 function reduceAgent(current: AgentStatus, event: AgentEvent): AgentStatus {
   const payload = event.payload as Record<string, unknown>;
-  const base = { ...current, cwd: getCwd(payload) ?? current.cwd, updatedAt: event.ts };
+  const base = {
+    ...current,
+    cwd: getCwd(payload) ?? current.cwd,
+    updatedAt: event.ts,
+    metadata: event.provider === 'codex'
+      ? { ...current.metadata, statusSource: 'hook', discoveryMissing: false }
+      : current.metadata
+  };
 
   switch (event.type) {
     case 'started':
