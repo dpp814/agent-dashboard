@@ -49,6 +49,20 @@ export function createRouter(store: StateStore, ws: WebSocketHub) {
         return;
       }
 
+      if (req.method === 'GET' && url.pathname === '/api/history/session') {
+        if (!authorized(req, url)) {
+          json(res, { error: 'unauthorized' }, 401);
+          return;
+        }
+        const sessionId = (url.searchParams.get('sessionId') ?? '').trim();
+        if (!sessionId) {
+          json(res, { error: 'invalid session id' }, 400);
+          return;
+        }
+        json(res, store.sessionHistory(sessionId));
+        return;
+      }
+
       if (req.method === 'GET' && url.pathname.startsWith('/api/history/')) {
         if (!authorized(req, url)) {
           json(res, { error: 'unauthorized' }, 401);

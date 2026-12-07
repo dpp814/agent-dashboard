@@ -35,6 +35,13 @@ export async function fetchHistoryDetail(id: number): Promise<HistoryDetail> {
   return response.json();
 }
 
+export async function fetchSessionHistory(sessionId: string): Promise<TaskHistory[]> {
+  const params = new URLSearchParams({ sessionId });
+  const response = await fetch(`${apiBase}/api/history/session?${params.toString()}`, { headers: authHeaders });
+  if (!response.ok) throw new Error(`Session history failed: ${response.status}`);
+  return response.json();
+}
+
 export interface DeleteHistoryResult {
   deletedHistory: number;
   deletedEvents: number;

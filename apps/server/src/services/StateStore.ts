@@ -169,6 +169,10 @@ export class StateStore {
     return history ? { history, events: this.db.listEventsForHistory(history) } : undefined;
   }
 
+  sessionHistory(sessionId: string): TaskHistory[] {
+    return this.db.listSessionHistory(sessionId);
+  }
+
   setHistoryFavorite(id: number, favorited: boolean): TaskHistory | undefined {
     return this.db.setHistoryFavorite(id, favorited);
   }

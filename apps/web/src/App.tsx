@@ -1,9 +1,9 @@
 import { useEffect, useLayoutEffect, useMemo, useRef, useState, type PointerEvent as ReactPointerEvent } from 'react';
 import ReactMarkdown from 'react-markdown';
 import remarkGfm from 'remark-gfm';
-import { Bell, Check, ChevronDown, Clock, Copy, Eye, Flame, History, Layers3, Moon, Play, Search, ShieldAlert, Sparkles, Star, Sun, Terminal, Trash2, Volume2, VolumeX, X, Zap } from 'lucide-react';
+import { Bell, Check, ChevronDown, Clock, Copy, Eye, Flame, History, Layers3, Moon, Play, RefreshCw, ScrollText, Search, ShieldAlert, Sparkles, Star, Sun, Terminal, Trash2, Volume2, VolumeX, X, Zap } from 'lucide-react';
 import type { AgentState, AgentStatus, ApprovalRequest, DashboardSnapshot, TaskHistory, WsMessage } from '@agent-monitor/shared';
-import { connectWs, deleteHistory, deleteHistorySession, fetchHistoryDetail, fetchSnapshot, resolveApproval, setHistoryFavorite, type HistoryDetail, type HistoryProviderFilter } from './api';
+import { connectWs, deleteHistory, deleteHistorySession, fetchHistoryDetail, fetchSessionHistory, fetchSnapshot, resolveApproval, setHistoryFavorite, type HistoryDetail, type HistoryProviderFilter } from './api';
 
 type NotificationPermissionState = NotificationPermission | 'unsupported';
 type NotificationRuleKey = 'approval' | 'finished' | 'error' | 'waitingInput';
@@ -86,6 +86,14 @@ export function App() {
   const [historyPageSize, setHistoryPageSize] = useState(initialHistoryPageSize);
   const [historyPageInput, setHistoryPageInput] = useState('1');
   const [historyDetail, setHistoryDetail] = useState<HistoryDetail>();
+  const [historyAggregate, setHistoryAggregate] = useState<{ sessionId: string; provider: TaskHistory['provider'] }>();
+  const [historyAggregateRefresh, setHistoryAggregateRefresh] = useState(0);
+  // handleWsMessage is registered once with a first-render closure, so the
+  // aggregate view's open state must be read through a ref there.
+  const historyAggregateRef = useRef<{ sessionId: string } | undefined>(undefined);
+  useEffect(() => {
+    historyAggregateRef.current = historyAggregate;
+  }, [historyAggregate]);
   const [error, setError] = useState<string>();
   const [notificationPermission, setNotificationPermission] = useState<NotificationPermissionState>(() => notificationState());
   const [notificationIconUsage, setNotificationIconUsage] = useState<NotificationIconUsage[]>(() => readNotificationIconUsage());
@@ -362,6 +370,10 @@ export function App() {
           .then((next) => setSnapshot((current) => mergeHistorySnapshot(current, next)))
           .catch(() => {});
       }
+      // 聚合页正展示该会话时，新完成的事务自动载入（收藏回显不算新记载）
+      if (message.source !== 'favorite' && historyAggregateRef.current?.sessionId === message.payload.providerInstanceId) {
+        setHistoryAggregateRefresh((count) => count + 1);
+      }
       return;
     }
     if (message.type === 'error') setError(message.payload.message);
@@ -391,6 +403,11 @@ export function App() {
     } catch (err) {
       setError(err instanceof Error ? err.message : String(err));
     }
+  }
+
+  function onShowHistoryAggregate(row: TaskHistory) {
+    if (!row.providerInstanceId) return;
+    setHistoryAggregate({ sessionId: row.providerInstanceId, provider: row.provider });
   }
 
   async function onToggleHistoryFavorite(row: TaskHistory) {
@@ -662,6 +679,7 @@ export function App() {
           onShowDetail={onShowHistoryDetail}
           onToggleFavorite={onToggleHistoryFavorite}
           onDelete={onDeleteHistoryRow}
+          onShowSessionAggregate={onShowHistoryAggregate}
           onShowSessionHistory={(row) => {
             if (!row.providerInstanceId) return;
             setHistorySessionId(row.providerInstanceId);
@@ -719,6 +737,14 @@ export function App() {
           detail={historyDetail}
           onClose={() => setHistoryDetail(undefined)}
           onDeleteSession={onDeleteHistorySession}
+        />
+      ) : null}
+      {historyAggregate ? (
+        <SessionAggregateView
+          sessionId={historyAggregate.sessionId}
+          provider={historyAggregate.provider}
+          refreshSignal={historyAggregateRefresh}
+          onClose={() => setHistoryAggregate(undefined)}
         />
       ) : null}
     </main>
@@ -877,12 +903,13 @@ function ApprovalCard({ approval, onResolve }: { approval: ApprovalRequest; onRe
   );
 }
 
-function HistoryTable({ rows, activeSessionId, onShowDetail, onToggleFavorite, onDelete, onShowSessionHistory }: {
+function HistoryTable({ rows, activeSessionId, onShowDetail, onToggleFavorite, onDelete, onShowSessionAggregate, onShowSessionHistory }: {
   rows: TaskHistory[];
   activeSessionId: string;
   onShowDetail: (row: TaskHistory) => void;
   onToggleFavorite: (row: TaskHistory) => void;
   onDelete: (row: TaskHistory) => Promise<boolean>;
+  onShowSessionAggregate: (row: TaskHistory) => void;
   onShowSessionHistory: (row: TaskHistory) => void;
 }) {
   const [copyFeedback, setCopyFeedback] = useState<{ id: number; target: 'task' | 'resume'; status: 'copied' | 'failed' }>();
@@ -987,6 +1014,16 @@ function HistoryTable({ rows, activeSessionId, onShowDetail, onToggleFavorite, o
                           onClick={() => onShowSessionHistory(row)}
                         >
                           <History size={14} />
+                        </button>
+                        <button
+                          className="historyCopyButton"
+                          type="button"
+                          title="会话聚合"
+                          aria-label="会话聚合"
+                          disabled={!row.providerInstanceId}
+                          onClick={() => onShowSessionAggregate(row)}
+                        >
+                          <ScrollText size={14} />
                         </button>
                         <button
                           className={`historyCopyButton historyFavoriteButton${favorited ? ' active' : ''}`}
@@ -1276,6 +1313,234 @@ function HistoryDetailDrawer({ detail, onClose, onDeleteSession }: {
         />
       ) : null}
     </div>
+  );
+}
+
+const SESSION_AGGREGATE_WIDTH_KEY = 'sessionAggregateWidth';
+const SESSION_AGGREGATE_DEFAULT_WIDTH = 640;
+
+function SessionAggregateView({ sessionId, provider, refreshSignal, onClose }: {
+  sessionId: string;
+  provider: TaskHistory['provider'];
+  refreshSignal: number;
+  onClose: () => void;
+}) {
+  const [items, setItems] = useState<TaskHistory[]>();
+  const [error, setError] = useState('');
+  const [loading, setLoading] = useState(true);
+  const loadNumberRef = useRef(0);
+  const [sessionIdCopied, setSessionIdCopied] = useState(false);
+  const bodyRef = useRef<HTMLDivElement>(null);
+  const wasNearBottomRef = useRef(true);
+  const [drawerWidth, setDrawerWidth] = useState(() => {
+    const stored = Number(localStorage.getItem(SESSION_AGGREGATE_WIDTH_KEY));
+    return clampDrawerWidth(Number.isFinite(stored) && stored > 0 ? stored : SESSION_AGGREGATE_DEFAULT_WIDTH);
+  });
+  const draggingRef = useRef(false);
+  const widthRef = useRef(drawerWidth);
+
+  async function load() {
+    const loadNumber = ++loadNumberRef.current;
+    setLoading(true);
+    setError('');
+    const body = bodyRef.current;
+    if (body) wasNearBottomRef.current = body.scrollHeight - body.scrollTop - body.clientHeight < 48;
+    try {
+      const next = await fetchSessionHistory(sessionId);
+      if (loadNumberRef.current !== loadNumber) return;
+      setItems(next);
+    } catch (err) {
+      if (loadNumberRef.current !== loadNumber) return;
+      setError(err instanceof Error ? err.message : String(err));
+    } finally {
+      if (loadNumberRef.current === loadNumber) setLoading(false);
+    }
+  }
+
+  useEffect(() => {
+    void load();
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [sessionId, refreshSignal]);
+
+  // 新记载到达时，若视线本就停在底部附近则跟随滚到最新一条
+  useLayoutEffect(() => {
+    const body = bodyRef.current;
+    if (body && wasNearBottomRef.current) body.scrollTop = body.scrollHeight;
+  }, [items]);
+
+  useEffect(() => {
+    const onKeyDown = (event: KeyboardEvent) => {
+      if (event.key === 'Escape') onClose();
+    };
+    window.addEventListener('keydown', onKeyDown);
+    return () => window.removeEventListener('keydown', onKeyDown);
+  }, [onClose]);
+
+  useEffect(() => {
+    const onResize = () => setDrawerWidth((current) => {
+      const next = clampDrawerWidth(current);
+      widthRef.current = next;
+      return next;
+    });
+    window.addEventListener('resize', onResize);
+    return () => window.removeEventListener('resize', onResize);
+  }, []);
+
+  function onResizeStart(event: ReactPointerEvent<HTMLDivElement>) {
+    event.preventDefault();
+    event.stopPropagation();
+    event.currentTarget.setPointerCapture(event.pointerId);
+    draggingRef.current = true;
+  }
+
+  function onResizeMove(event: ReactPointerEvent<HTMLDivElement>) {
+    if (!draggingRef.current) return;
+    const next = clampDrawerWidth(window.innerWidth - event.clientX);
+    widthRef.current = next;
+    setDrawerWidth(next);
+  }
+
+  function onResizeEnd(event: ReactPointerEvent<HTMLDivElement>) {
+    if (!draggingRef.current) return;
+    draggingRef.current = false;
+    event.currentTarget.releasePointerCapture(event.pointerId);
+    localStorage.setItem(SESSION_AGGREGATE_WIDTH_KEY, String(Math.round(widthRef.current)));
+  }
+
+  async function onCopySessionId() {
+    if (!navigator.clipboard) return;
+    await navigator.clipboard.writeText(sessionId);
+    setSessionIdCopied(true);
+    window.setTimeout(() => setSessionIdCopied(false), 1200);
+  }
+
+  return (
+    <div className="historyDetailBackdrop" role="dialog" aria-modal="true" aria-label="会话聚合" onClick={onClose}>
+      <div
+        className="historyDrawerResizeHandle"
+        style={{ right: drawerWidth - 4 }}
+        role="separator"
+        aria-orientation="vertical"
+        aria-label="拖拽调整宽度"
+        title="拖拽调整宽度"
+        onClick={(event) => event.stopPropagation()}
+        onPointerDown={onResizeStart}
+        onPointerMove={onResizeMove}
+        onPointerUp={onResizeEnd}
+        onPointerCancel={onResizeEnd}
+      />
+      <aside className="historyDetailDrawer sessionAggregateDrawer" style={{ width: drawerWidth }} onClick={(event) => event.stopPropagation()}>
+        <header className="sessionAggregateHeader">
+          <div className="sessionAggregateHeading">
+            <HistoryProviderIdentity provider={provider} />
+            <div className="sessionAggregateHeadingText">
+              <h2>会话聚合</h2>
+              <span title={sessionId}>{sessionId}</span>
+            </div>
+          </div>
+          <div className="sessionAggregateHeaderActions">
+            {items?.length ? <span className="sessionAggregateCount">共 {items.length} 段事务</span> : null}
+            <button
+              className={`historyCopyButton ${sessionIdCopied ? 'copied' : ''}`}
+              type="button"
+              title={sessionIdCopied ? '已复制' : '复制会话 ID'}
+              aria-label={sessionIdCopied ? '已复制' : '复制会话 ID'}
+              onClick={() => void onCopySessionId()}
+            >
+              {sessionIdCopied ? <Check size={14} /> : <Copy size={14} />}
+            </button>
+            <button
+              className="historyCopyButton"
+              type="button"
+              title={loading ? '读取中' : '重新载入'}
+              aria-label="重新载入"
+              disabled={loading}
+              onClick={() => void load()}
+            >
+              <RefreshCw size={14} className={loading ? 'spinning' : undefined} />
+            </button>
+            <button className="iconPreviewClose" type="button" onClick={onClose} aria-label="关闭聚合页">
+              <X size={18} />
+            </button>
+          </div>
+        </header>
+        <div ref={bodyRef} className="sessionAggregateBody">
+          {error && !items ? (
+            <EmptyState text={`聚合读取失败 ${error}`} compact />
+          ) : loading && !items ? (
+            <EmptyState text="正在聚合卷宗" compact />
+          ) : items?.length ? (
+            <>
+              {error ? <div className="sessionAggregateError" role="status">刷新失败 {error}</div> : null}
+              {items.map((row) => <SessionAggregateEntry key={row.id} row={row} />)}
+            </>
+          ) : (
+            <EmptyState text="此会话暂无记载" compact />
+          )}
+        </div>
+      </aside>
+    </div>
+  );
+}
+
+function SessionAggregateEntry({ row }: { row: TaskHistory }) {
+  const [resultExpanded, setResultExpanded] = useState(false);
+  const [resultLong, setResultLong] = useState(false);
+  const [resultCopied, setResultCopied] = useState(false);
+  const resultRef = useRef<HTMLDivElement>(null);
+  // 列表里 task 为空时用结果首行兜底，聚合页有完整结果块，直接省略避免重复
+  const taskText = row.task?.trim();
+  const resultText = fullResultText(row.resultSummary);
+
+  useLayoutEffect(() => {
+    const result = resultRef.current;
+    if (!result || resultExpanded) return;
+    const updateOverflow = () => setResultLong(result.scrollHeight > result.clientHeight + 1);
+    updateOverflow();
+    const observer = new ResizeObserver(updateOverflow);
+    observer.observe(result);
+    return () => observer.disconnect();
+  }, [resultText, resultExpanded]);
+
+  async function onCopyResult() {
+    if (!navigator.clipboard || !resultText) return;
+    await navigator.clipboard.writeText(resultText);
+    setResultCopied(true);
+    window.setTimeout(() => setResultCopied(false), 1200);
+  }
+
+  return (
+    <article className={`sessionAggregateEntry${row.finalStatus === 'error' ? ' error' : ''}`}>
+      <div className="sessionAggregateEntryMeta">
+        <StatusBadge status={row.finalStatus} />
+        <span>{row.startedAt ? formatDateTime(row.startedAt) : '-'}</span>
+        {row.durationMs === undefined ? null : <span>{formatMs(row.durationMs)}</span>}
+      </div>
+      {taskText ? <div className="sessionAggregateTaskText">{taskText}</div> : null}
+      {resultText ? (
+        <div className={`historyResultBlock${resultExpanded ? ' expanded' : ''}`}>
+          <div className="sessionAggregateResultActions">
+            <button
+              className={`historyResultCopyButton ${resultCopied ? 'copied' : ''}`}
+              type="button"
+              title={resultCopied ? '已复制' : '复制结果'}
+              aria-label={resultCopied ? '已复制' : '复制结果'}
+              onClick={() => void onCopyResult()}
+            >
+              {resultCopied ? <Check size={14} /> : <Copy size={14} />}
+            </button>
+          </div>
+          <div ref={resultRef} className="historyResultBody">
+            <ReactMarkdown remarkPlugins={[remarkGfm]}>{resultText}</ReactMarkdown>
+          </div>
+          {resultLong ? (
+            <button type="button" onClick={() => setResultExpanded((current) => !current)}>
+              {resultExpanded ? '收起' : '展开全文'}
+            </button>
+          ) : null}
+        </div>
+      ) : null}
+    </article>
   );
 }
 

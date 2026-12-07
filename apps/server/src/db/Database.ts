@@ -388,6 +388,18 @@ export class AppDatabase {
     ).map(rowToHistory);
   }
 
+  // Full chronological record of one session for the aggregate view.
+  listSessionHistory(sessionId: string): TaskHistory[] {
+    const safeSessionId = sessionId.trim();
+    if (!safeSessionId) return [];
+    return this.db.prepare(`
+      SELECT * FROM task_history
+      WHERE provider_instance_id = ?
+      ORDER BY COALESCE(ended_at, started_at) ASC, id ASC
+      LIMIT 500
+    `).all(safeSessionId).map(rowToHistory);
+  }
+
   countHistory(search = '', provider: HistoryProviderFilter = 'all', sessionId = '', favoritesOnly = false): number {
     const like = `%${search}%`;
     const safeProvider = historyProviderFilter(provider);

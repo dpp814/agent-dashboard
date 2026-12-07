@@ -1890,6 +1890,132 @@ td {
   overflow-wrap: anywhere;
 }
 
+/* The aggregate drawer rides on the detail drawer shell; only the inner layout differs. */
+.historyDetailDrawer.sessionAggregateDrawer {
+  gap: 0;
+  padding: 0;
+  overflow: hidden;
+}
+
+.sessionAggregateHeader {
+  flex: none;
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 12px;
+  padding: 16px 18px;
+  border-bottom: 1px solid var(--border);
+}
+
+.sessionAggregateHeading {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  min-width: 0;
+}
+
+.sessionAggregateHeadingText {
+  display: flex;
+  flex-direction: column;
+  min-width: 0;
+}
+
+.sessionAggregateHeadingText h2 {
+  margin: 0;
+  font-size: 16px;
+  color: var(--text-strong);
+}
+
+.sessionAggregateHeadingText span {
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+  font-size: 12px;
+  color: var(--text-muted);
+}
+
+.sessionAggregateHeaderActions {
+  flex: none;
+  display: inline-flex;
+  align-items: center;
+  gap: 8px;
+}
+
+.sessionAggregateCount {
+  font-size: 12px;
+  color: var(--text-muted);
+}
+
+.sessionAggregateBody {
+  flex: 1;
+  overflow-y: auto;
+  display: flex;
+  flex-direction: column;
+  gap: 14px;
+  padding: 18px;
+}
+
+.sessionAggregateEntry {
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+  padding: 14px 16px;
+  border: 1px solid var(--border-soft);
+  border-radius: 10px;
+  background: var(--surface-muted);
+}
+
+.sessionAggregateEntry.error {
+  border-color: var(--danger-border);
+}
+
+.sessionAggregateEntryMeta {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  font-size: 12px;
+  color: var(--text-muted);
+}
+
+.sessionAggregateTaskText {
+  color: var(--text-strong);
+  font-weight: 600;
+  line-height: 1.45;
+  overflow-wrap: anywhere;
+  word-break: break-word;
+  white-space: pre-wrap;
+}
+
+/* 条目卡片是 muted 底，结果块反白成 surface 才能看出嵌套层级 */
+.sessionAggregateEntry .historyResultBlock {
+  background: var(--surface);
+}
+
+.sessionAggregateError {
+  flex: none;
+  padding: 8px 12px;
+  border: 1px solid var(--danger-border);
+  border-radius: 8px;
+  background: var(--danger-soft);
+  color: var(--danger-text);
+  font-size: 12px;
+}
+
+.sessionAggregateResultActions {
+  display: flex;
+  justify-content: flex-end;
+}
+
+.spinning {
+  animation: sessionAggregateSpin 0.9s linear infinite;
+}
+
+@keyframes sessionAggregateSpin {
+  to {
+    transform: rotate(360deg);
+  }
+}
+
 .historyResultBlock {
   display: grid;
   gap: 6px;
