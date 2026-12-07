@@ -185,6 +185,10 @@ export class StateStore {
     return this.db.deleteHistorySession(sessionId);
   }
 
+  deleteHistoryBatch(ids: number[]): { deletedHistory: number; deletedEvents: number } {
+    return this.db.deleteHistoryBatch(ids);
+  }
+
   markProviderMissing(provider: AgentStatus['provider'], seenIds: Set<string>): AgentStatus[] {
     const now = new Date().toISOString();
     const changed: AgentStatus[] = [];

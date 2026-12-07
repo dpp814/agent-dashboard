@@ -481,6 +481,35 @@ export class AppDatabase {
     }
   }
 
+  deleteHistoryBatch(ids: number[]): { deletedHistory: number; deletedEvents: number } {
+    const safeIds = [...new Set(ids)].filter((id) => Number.isInteger(id) && id >= 1);
+    if (!safeIds.length) return { deletedHistory: 0, deletedEvents: 0 };
+    const placeholders = safeIds.map(() => '?').join(', ');
+    this.db.exec('BEGIN IMMEDIATE');
+    try {
+      const histories = this.db.prepare(`
+        SELECT id, agent_id, ended_at FROM task_history WHERE id IN (${placeholders})
+      `).all(...safeIds) as Array<{ id: number; agent_id: string; ended_at: string | null }>;
+      const deletedHistory = Number(this.db.prepare(`
+        DELETE FROM task_history WHERE id IN (${placeholders})
+      `).run(...safeIds).changes);
+      const deleteEvents = this.db.prepare(`
+        DELETE FROM agent_events
+        WHERE agent_id = ? AND ts = ? AND type IN ('finished', 'error')
+      `);
+      let deletedEvents = 0;
+      for (const history of histories) {
+        if (!history.ended_at) continue;
+        deletedEvents += Number(deleteEvents.run(history.agent_id, history.ended_at).changes);
+      }
+      this.db.exec('COMMIT');
+      return { deletedHistory, deletedEvents };
+    } catch (error) {
+      this.db.exec('ROLLBACK');
+      throw error;
+    }
+  }
+
   listEventsForHistory(history: TaskHistory, limit = 80): AgentEvent[] {
     const safeLimit = Math.max(1, Math.min(200, Math.floor(limit)));
     const startedAt = history.startedAt ?? '';

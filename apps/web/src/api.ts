@@ -53,6 +53,16 @@ export async function deleteHistory(id: number): Promise<DeleteHistoryResult> {
   return response.json();
 }
 
+export async function deleteHistoryBatch(ids: number[]): Promise<DeleteHistoryResult> {
+  const response = await fetch(`${apiBase}/api/history/batch`, {
+    method: 'DELETE',
+    headers: { ...authHeaders, 'content-type': 'application/json' },
+    body: JSON.stringify({ ids })
+  });
+  if (!response.ok) throw new Error(`History batch delete failed: ${response.status}`);
+  return response.json();
+}
+
 export async function setHistoryFavorite(id: number, favorited: boolean): Promise<TaskHistory> {
   const params = new URLSearchParams({ favorited: favorited ? '1' : '0' });
   const response = await fetch(`${apiBase}/api/history/${id}/favorite?${params}`, {

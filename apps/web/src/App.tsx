@@ -3,7 +3,7 @@ import ReactMarkdown from 'react-markdown';
 import remarkGfm from 'remark-gfm';
 import { Bell, Check, ChevronDown, Clock, Copy, Eye, Flame, History, Layers3, Moon, Play, RefreshCw, ScrollText, Search, ShieldAlert, Sparkles, Star, Sun, Terminal, Trash2, Volume2, VolumeX, X, Zap } from 'lucide-react';
 import type { AgentState, AgentStatus, ApprovalRequest, DashboardSnapshot, TaskHistory, WsMessage } from '@agent-monitor/shared';
-import { connectWs, deleteHistory, deleteHistorySession, fetchHistoryDetail, fetchSessionHistory, fetchSnapshot, resolveApproval, setHistoryFavorite, type HistoryDetail, type HistoryProviderFilter } from './api';
+import { connectWs, deleteHistory, deleteHistoryBatch, deleteHistorySession, fetchHistoryDetail, fetchSessionHistory, fetchSnapshot, resolveApproval, setHistoryFavorite, type HistoryDetail, type HistoryProviderFilter } from './api';
 
 type NotificationPermissionState = NotificationPermission | 'unsupported';
 type NotificationRuleKey = 'approval' | 'finished' | 'error' | 'waitingInput';
@@ -479,6 +479,20 @@ export function App() {
     }
   }
 
+  async function onDeleteHistoryBatch(rows: TaskHistory[]): Promise<boolean> {
+    try {
+      await deleteHistoryBatch(rows.map((row) => row.id));
+      const query = historyQuery.current;
+      await refreshHistoryPage(query.page, query.search, query.sessionId);
+      const deletedIds = new Set(rows.map((row) => row.id));
+      setHistoryDetail((current) => (current && deletedIds.has(current.history.id) ? undefined : current));
+      return true;
+    } catch (err) {
+      setError(err instanceof Error ? err.message : String(err));
+      return false;
+    }
+  }
+
   function highlightNotificationIcon(icon: string) {
     if (highlightedNotificationIconTimer.current) window.clearTimeout(highlightedNotificationIconTimer.current);
     setHighlightedNotificationIcon(undefined);
@@ -675,10 +689,12 @@ export function App() {
           </div>
         <HistoryTable
           rows={snapshot.history}
+          offset={historyPage * historyPageSize}
           activeSessionId={historySessionId}
           onShowDetail={onShowHistoryDetail}
           onToggleFavorite={onToggleHistoryFavorite}
           onDelete={onDeleteHistoryRow}
+          onDeleteBatch={onDeleteHistoryBatch}
           onShowSessionAggregate={onShowHistoryAggregate}
           onShowSessionHistory={(row) => {
             if (!row.providerInstanceId) return;
@@ -903,19 +919,71 @@ function ApprovalCard({ approval, onResolve }: { approval: ApprovalRequest; onRe
   );
 }
 
-function HistoryTable({ rows, activeSessionId, onShowDetail, onToggleFavorite, onDelete, onShowSessionAggregate, onShowSessionHistory }: {
+function HistoryTable({ rows, offset, activeSessionId, onShowDetail, onToggleFavorite, onDelete, onDeleteBatch, onShowSessionAggregate, onShowSessionHistory }: {
   rows: TaskHistory[];
+  offset: number;
   activeSessionId: string;
   onShowDetail: (row: TaskHistory) => void;
   onToggleFavorite: (row: TaskHistory) => void;
   onDelete: (row: TaskHistory) => Promise<boolean>;
+  onDeleteBatch: (rows: TaskHistory[]) => Promise<boolean>;
   onShowSessionAggregate: (row: TaskHistory) => void;
   onShowSessionHistory: (row: TaskHistory) => void;
 }) {
   const [copyFeedback, setCopyFeedback] = useState<{ id: number; target: 'task' | 'resume'; status: 'copied' | 'failed' }>();
   const [deleteTarget, setDeleteTarget] = useState<TaskHistory>();
   const [deleting, setDeleting] = useState(false);
+  const [selectedIds, setSelectedIds] = useState<Set<number>>(() => new Set());
+  const [batchConfirmOpen, setBatchConfirmOpen] = useState(false);
+  const [batchDeleting, setBatchDeleting] = useState(false);
   const copyFeedbackTimer = useRef<number | undefined>(undefined);
+  const selectedRows = rows.filter((row) => selectedIds.has(row.id));
+  const allSelected = rows.length > 0 && rows.every((row) => selectedIds.has(row.id));
+  const someSelected = selectedRows.length > 0 && !allSelected;
+
+  // 翻页或刷新后，清掉已不在当前列表里的勾选，避免计数虚高
+  useEffect(() => {
+    setSelectedIds((current) => {
+      const next = new Set(current);
+      let changed = false;
+      for (const id of current) {
+        if (!rows.some((row) => row.id === id)) {
+          next.delete(id);
+          changed = true;
+        }
+      }
+      return changed ? next : current;
+    });
+  }, [rows]);
+
+  // 打开确认框时批量删除进行中/刚结束时，关闭取消勾选的同步
+  useEffect(() => {
+    if (batchConfirmOpen && !selectedRows.length && !batchDeleting) setBatchConfirmOpen(false);
+  }, [batchConfirmOpen, selectedRows.length, batchDeleting]);
+
+  function toggleSelected(id: number) {
+    setSelectedIds((current) => {
+      const next = new Set(current);
+      if (next.has(id)) next.delete(id);
+      else next.add(id);
+      return next;
+    });
+  }
+
+  function toggleSelectAll() {
+    setSelectedIds(allSelected ? new Set() : new Set(rows.map((row) => row.id)));
+  }
+
+  async function onConfirmBatchDelete() {
+    if (!selectedRows.length || batchDeleting) return;
+    setBatchDeleting(true);
+    const ok = await onDeleteBatch(selectedRows);
+    setBatchDeleting(false);
+    if (ok) {
+      setBatchConfirmOpen(false);
+      setSelectedIds(new Set());
+    }
+  }
 
   async function onConfirmDelete() {
     if (!deleteTarget || deleting) return;
@@ -942,9 +1010,26 @@ function HistoryTable({ rows, activeSessionId, onShowDetail, onToggleFavorite, o
   if (!rows.length) return <EmptyState text="暂无卷宗" compact />;
   return (
     <>
+      {selectedRows.length ? (
+        <div className="historyBatchBar" role="toolbar" aria-label="批量操作">
+          <span>已选 {selectedRows.length} 条</span>
+          <button type="button" onClick={() => setSelectedIds(new Set())}>取消选择</button>
+          <button
+            className="danger"
+            type="button"
+            disabled={batchDeleting}
+            onClick={() => setBatchConfirmOpen(true)}
+          >
+            <Trash2 size={14} />
+            {batchDeleting ? '删除中' : '删除所选'}
+          </button>
+        </div>
+      ) : null}
       <div className="tableWrap">
         <table className="historyTable">
           <colgroup>
+            <col className="historySelectCol" />
+            <col className="historyIndexCol" />
             <col className="historyAgentCol" />
             <col className="historyTaskCol" />
             <col className="historyStatusCol" />
@@ -953,6 +1038,16 @@ function HistoryTable({ rows, activeSessionId, onShowDetail, onToggleFavorite, o
           </colgroup>
           <thead>
             <tr>
+              <th className="historySelectCell">
+                <input
+                  type="checkbox"
+                  checked={allSelected}
+                  aria-label={allSelected ? '取消全选本页' : '全选本页'}
+                  onChange={toggleSelectAll}
+                  ref={(el) => { if (el) el.indeterminate = someSelected; }}
+                />
+              </th>
+              <th className="historyIndexCell">序号</th>
               <th>道友</th>
               <th>事务</th>
               <th>境况</th>
@@ -961,7 +1056,7 @@ function HistoryTable({ rows, activeSessionId, onShowDetail, onToggleFavorite, o
             </tr>
           </thead>
           <tbody>
-            {rows.map((row) => {
+            {rows.map((row, index) => {
               const taskText = historyTaskText(row);
               const resumeCommand = historyResumeCommand(row);
               const taskFeedback = copyFeedback?.id === row.id && copyFeedback.target === 'task' ? copyFeedback.status : undefined;
@@ -970,6 +1065,15 @@ function HistoryTable({ rows, activeSessionId, onShowDetail, onToggleFavorite, o
               const sessionFiltered = Boolean(row.providerInstanceId) && row.providerInstanceId === activeSessionId;
               return (
                 <tr key={row.id} className={favorited ? 'historyFavoriteRow' : undefined}>
+                  <td className="historySelectCell">
+                    <input
+                      type="checkbox"
+                      checked={selectedIds.has(row.id)}
+                      aria-label="选择此条"
+                      onChange={() => toggleSelected(row.id)}
+                    />
+                  </td>
+                  <td className="historyIndexCell">{offset + index + 1}</td>
                   <td><HistoryProviderIdentity provider={row.provider} /></td>
                   <td className="historyTaskCell" title={taskText}>
                     <div className="historyTaskContent">
@@ -1065,6 +1169,17 @@ function HistoryTable({ rows, activeSessionId, onShowDetail, onToggleFavorite, o
           deleting={deleting}
           onCancel={() => setDeleteTarget(undefined)}
           onConfirm={() => void onConfirmDelete()}
+        />
+      ) : null}
+      {batchConfirmOpen && selectedRows.length ? (
+        <HistoryDeleteConfirm
+          title="删除选中卷宗"
+          description={`选中的 ${selectedRows.length} 条历史记载及其事件将被永久删除，且无法撤销`}
+          detailLabel="已选"
+          detailValue={`${selectedRows.length} 条`}
+          deleting={batchDeleting}
+          onCancel={() => setBatchConfirmOpen(false)}
+          onConfirm={() => void onConfirmBatchDelete()}
         />
       ) : null}
     </>

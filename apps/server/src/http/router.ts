@@ -121,6 +121,23 @@ export function createRouter(store: StateStore, ws: WebSocketHub) {
         return;
       }
 
+      if (req.method === 'DELETE' && url.pathname === '/api/history/batch') {
+        if (!authorized(req, url)) {
+          json(res, { error: 'unauthorized' }, 401);
+          return;
+        }
+        const body = await readJson(req);
+        const ids = Array.isArray(body.ids)
+          ? [...new Set(body.ids.map(Number))].filter((id: number) => Number.isInteger(id) && id >= 1)
+          : [];
+        if (!ids.length || ids.length > 500) {
+          json(res, { error: 'invalid ids' }, 400);
+          return;
+        }
+        json(res, store.deleteHistoryBatch(ids));
+        return;
+      }
+
       if (req.method === 'DELETE' && url.pathname.startsWith('/api/history/')) {
         if (!authorized(req, url)) {
           json(res, { error: 'unauthorized' }, 401);

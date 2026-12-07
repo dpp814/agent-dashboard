@@ -1464,6 +1464,76 @@ table {
   width: 100px;
 }
 
+.historySelectCol {
+  width: 44px;
+}
+
+.historyIndexCol {
+  width: 56px;
+}
+
+.historyIndexCell {
+  padding-right: 0;
+  text-align: center;
+  color: var(--text-muted);
+  font-variant-numeric: tabular-nums;
+}
+
+.historySelectCell {
+  padding-right: 0;
+  text-align: center;
+}
+
+.historySelectCell input[type='checkbox'] {
+  width: 15px;
+  height: 15px;
+  accent-color: var(--info-text);
+  cursor: pointer;
+}
+
+.historyBatchBar {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  margin-bottom: 10px;
+  padding: 8px 12px;
+  border: 1px solid var(--danger-border);
+  border-radius: 10px;
+  background: var(--danger-soft);
+  font-size: 13px;
+}
+
+.historyBatchBar span {
+  color: var(--danger-text);
+  font-weight: 700;
+}
+
+.historyBatchBar button {
+  min-height: 28px;
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  padding: 0 10px;
+  border: 1px solid var(--border-strong);
+  border-radius: 8px;
+  color: var(--text-body);
+  background: var(--surface);
+  font-size: 12px;
+  font-weight: 700;
+  cursor: pointer;
+}
+
+.historyBatchBar button.danger {
+  color: #fff;
+  border-color: var(--danger-strong);
+  background: var(--danger-strong);
+}
+
+.historyBatchBar button:disabled {
+  opacity: 0.6;
+  cursor: default;
+}
+
 th,
 td {
   padding: 11px 14px;
