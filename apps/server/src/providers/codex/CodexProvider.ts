@@ -24,14 +24,28 @@ export class CodexProvider implements AgentProvider {
     const transcriptPaths = new Set<string>();
     const seen = new Set<string>();
 
-    for (const group of grouped) {
-      const row = group.representative;
+    // The app-server daemon holds the rollout fds of every live session, while each
+    // TUI process resolves to the same session id (via `codex resume <uuid>`) without
+    // holding any transcript itself. Collect session-derived ids first so a
+    // transcript-less group can never overwrite a session-derived entry for the same
+    // id — that overwrite used to drop live sessions to idle and hide them from the panel.
+    const groupSessions = grouped.map((group) => {
       const paths = group.rows.flatMap((item) => item.source !== 'windows' ? codexTranscriptPaths(item.pid) : []);
       for (const path of paths) transcriptPaths.add(path);
       const sessions = [...new Set(paths)].flatMap((path) => {
         const session = this.transcripts.read(path);
         return session ? [session] : [];
       });
+      return { group, sessions };
+    });
+    const sessionIds = new Set(
+      groupSessions.flatMap(({ sessions }) =>
+        sessions.map((session) => stableId(this.type, session.providerInstanceId)))
+    );
+
+    for (const { group, sessions } of groupSessions) {
+      const row = group.representative;
+      if (!sessions.length && sessionIds.has(stableId(this.type, group.providerInstanceId))) continue;
       // A shared app-server can own several independent threads.
       for (const session of sessions.length ? sessions : [undefined]) {
         const providerInstanceId = session?.providerInstanceId ?? group.providerInstanceId;
