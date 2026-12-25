@@ -17,9 +17,16 @@ export async function listProcesses(): Promise<ProcessRow[]> {
     return listWindowsProcesses();
   }
 
+  const linuxRows = await listLinuxProcesses();
+  return process.env.AGENT_MONITOR_WINDOWS_PS === '0'
+    ? linuxRows
+    : [...linuxRows, ...await listWindowsProcessesFromWsl()];
+}
+
+export async function listLinuxProcesses(): Promise<ProcessRow[]> {
   const now = Date.now();
   const raw = await execFileText('ps', ['-eo', 'pid=,ppid=,stat=,etime=,args='], 5000);
-  const linuxRows = raw
+  return raw
     .split(/\r?\n/)
     .map((line) => line.trim())
     .filter(Boolean)
@@ -37,9 +44,6 @@ export async function listProcesses(): Promise<ProcessRow[]> {
       };
     })
     .filter((row): row is ProcessRow => Boolean(row));
-  return process.env.AGENT_MONITOR_WINDOWS_PS === '0'
-    ? linuxRows
-    : [...linuxRows, ...await listWindowsProcessesFromWsl()];
 }
 
 async function listWindowsProcessesFromWsl(): Promise<ProcessRow[]> {

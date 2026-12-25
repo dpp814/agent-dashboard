@@ -1,10 +1,10 @@
 # AI修仙传
 
-本地 AI 编程 Agent 看板。它监控 Claude Code、Codex CLI、Grok CLI 和 OpenCode 会话，接收 Hook 事件，展示修行状态、待授权、任务卷宗和通知图鉴，并可在浏览器中处理 Claude 和 Grok 授权请求。
+本地 AI 编程 Agent 看板。它监控 Claude Code、Codex CLI、Grok CLI、OpenCode 和 Google Antigravity CLI 会话，接收 Hook 事件，展示修行状态、待授权、任务卷宗和通知图鉴，并可在浏览器中处理 Claude 和 Grok 授权请求。
 
 ## Features
 
-- 监控 Claude Code、Codex CLI、Grok CLI 进程和 Hook 事件；OpenCode 免 Hook，按进程发现并同步历史卷宗
+- 监控 Claude Code、Codex CLI、Grok CLI 进程和 Hook 事件；OpenCode 和 Antigravity CLI 免 Hook，按进程发现并同步历史卷宗
 - 实时状态看板：修行、候令、待言、圆满、异象、坐化
 - 授令阁：集中展示授权请求，Claude 与 Grok 可在 Web UI 里准行/驳回
 - 自动授令：可选开关，开启后自动准行 Claude 与 Grok 的授权请求（有风险，见 UI Guide 说明）
@@ -34,6 +34,7 @@ AI修仙传
 - Codex CLI, optional
 - Grok CLI, optional
 - OpenCode CLI, optional
+- Google Antigravity CLI (`agy`, Linux/WSL), optional
 
 `node:sqlite` is used by the server, so older Node.js versions may not work.
 
@@ -57,7 +58,7 @@ Install hooks:
 npm run hooks:install
 ```
 
-Start a Claude, Codex, Grok, or OpenCode session. The dashboard updates automatically.
+Start a Claude, Codex, Grok, OpenCode, or Antigravity CLI session. The dashboard updates automatically.
 
 ## Scripts
 
@@ -259,6 +260,14 @@ Grok hook events (grok normalizes event names to snake_case at runtime):
 
 Grok has no dedicated permission hook, so approvals are gated through `PreToolUse`: the panel returns a top-level `{"decision":"deny"}` to block a rejected/timed-out tool, and `{"decision":"allow"}` on approve. Because grok also executes hooks from `~/.claude/settings.json`, the forwarder tags events by the `GROK_HOOK_EVENT` marker so grok turns are never mislabeled as Claude.
 
+## Google Antigravity CLI
+
+Run `agy` and the dashboard server in the same WSL distribution under the same user. No hook installation is needed. The server reads `~/.gemini/antigravity-cli/conversation_summaries.db` and `conversations/*.db` read-only using the local CLI 1.6.4 schema.
+
+- Live cards follow Linux `agy` processes. The panel checks open presence locks, explicit conversation IDs and recent prompts in the same workspace.
+- Completed questions and final replies are copied into dashboard history within the configured retention period. Tool calls and reasoning are excluded. Use `agy --conversation <id>` to resume.
+- Running and waiting states are inferred from saved messages. Handle permissions in the CLI. Interrupted turns without a final reply may appear active until the next prompt or process exit.
+
 ## OpenCode
 
 OpenCode integration needs no hooks. The server reads its local SQLite database read-only at `~/.local/share/opencode/opencode.db`.
@@ -372,7 +381,7 @@ Task history table:
 
 Toolbar filters:
 
-- Provider filter: single-select among `全部` / `Claude` / `Codex` / `Grok` / `OpenCode`
+- Provider filter: single-select among `全部` / `Claude` / `Codex` / `Grok` / `OpenCode` / `Antigravity`
 - Favorite filter: independent toggle between the provider filter and search box; when active, only favorited history rows are queried
 - Search: filters task, provider, session id, agent id, final status, and result summary
 
@@ -382,7 +391,7 @@ Row actions:
 
 - View detail: open a drawer with full result summary, session metadata, resume command, and event timeline
 - Copy task: copy the prompt/result summary used for display
-- Copy resume command: copy `claude --resume ...`, `codex resume ...`, `grok --resume ...`, or `opencode -s ...` when available
+- Copy resume command: copy `claude --resume ...`, `codex resume ...`, `grok --resume ...`, `opencode -s ...`, or `agy --conversation ...` when available
 - Session history: filter history by exact session id while keeping the current provider filter
 - Favorite / unfavorite: star toggle at the end of the action group; persists `favorited` on the history row
 - Delete session: remove all task history and events for the session after confirmation
@@ -432,7 +441,7 @@ GET /api/snapshot?search=&limit=50&offset=0&provider=all&sessionId=&favorites=0
 
 Query notes:
 
-- `provider`: `all` | `claude` | `codex` | `grok` | `opencode`
+- `provider`: `all` | `claude` | `codex` | `grok` | `opencode` | `antigravity`
 - `favorites=1`: only return favorited history rows
 - `sessionId`: exact session filter via `provider_instance_id`
 

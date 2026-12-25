@@ -1,5 +1,5 @@
-export type AgentProviderType = 'claude' | 'codex' | 'grok' | 'gemini' | 'opencode';
-export type HistoryProviderFilter = 'all' | 'claude' | 'codex' | 'grok' | 'opencode';
+export type AgentProviderType = 'claude' | 'codex' | 'grok' | 'gemini' | 'opencode' | 'antigravity';
+export type HistoryProviderFilter = 'all' | 'claude' | 'codex' | 'grok' | 'opencode' | 'antigravity';
 
 export type AgentState =
   | 'running'
@@ -100,7 +100,7 @@ export interface DashboardSnapshot {
 }
 
 export type WsMessage =
-  | { type: 'snapshot'; payload: DashboardSnapshot }
+  | { type: 'snapshot'; payload: DashboardSnapshot; refreshHistory?: boolean }
   | { type: 'agent'; payload: AgentStatus }
   | { type: 'approval'; payload: ApprovalRequest }
   | { type: 'history'; payload: TaskHistory; source?: 'favorite' }

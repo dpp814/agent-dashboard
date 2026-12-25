@@ -1,6 +1,7 @@
 import type { AgentStatus } from '@agent-monitor/shared';
 import { serverConfig } from '../config.js';
 import { AppDatabase } from '../db/Database.js';
+import { AntigravityProvider } from '../providers/antigravity/AntigravityProvider.js';
 import { ClaudeProvider } from '../providers/claude/ClaudeProvider.js';
 import { CodexProvider } from '../providers/codex/CodexProvider.js';
 import { GrokProvider } from '../providers/grok/GrokProvider.js';
@@ -12,7 +13,8 @@ import { WebSocketHub } from '../ws/WebSocketHub.js';
 export class DiscoveryService {
   private timer: NodeJS.Timeout | undefined;
   private cleanupTimer: NodeJS.Timeout | undefined;
-  private providers = [new ClaudeProvider(), new CodexProvider(), new GrokProvider(), new OpenCodeProvider()];
+  private providers = [new ClaudeProvider(), new CodexProvider(), new GrokProvider(), new OpenCodeProvider(), new AntigravityProvider()];
+  private readonly startedAt = new Date().toISOString();
 
   constructor(
     private store: StateStore,
@@ -40,21 +42,22 @@ export class DiscoveryService {
         let changedAny = false;
         for (const agent of agents as AgentStatus[]) {
           seenIds.add(agent.id);
-          const { agent: updated, changed } = this.store.upsertDiscovered(agent);
+          const { changed } = this.store.upsertDiscovered(agent);
           if (changed) changedAny = true;
         }
         if (this.store.markProviderMissing(provider.type, seenIds).length) changedAny = true;
-        if (changedAny) this.ws.broadcast({ type: 'snapshot', payload: this.store.snapshot() });
-
-        // OpenCode 历史同步（逐条广播，让前端无需手动刷新即可看到新完成的问答）
-        if (provider.type === 'opencode') {
-          const sync = syncOpenCodeHistory(provider as OpenCodeProvider, this.db);
-          if (sync.upserted.length) {
-            for (const row of sync.upserted) {
-              this.ws.broadcast({ type: 'history', payload: row });
-            }
-            this.ws.broadcast({ type: 'snapshot', payload: this.store.snapshot() });
+        const history = provider instanceof OpenCodeProvider ? syncOpenCodeHistory(provider, this.db).upserted
+          : provider instanceof AntigravityProvider ? provider.syncHistory(this.db) : [];
+        let refreshHistory = false;
+        for (const row of history) {
+          if (row.provider === 'antigravity' && row.endedAt && row.endedAt < this.startedAt) {
+            refreshHistory = true;
+            continue;
           }
+          this.ws.broadcast({ type: 'history', payload: row });
+        }
+        if (changedAny || history.length) {
+          this.ws.broadcast({ type: 'snapshot', payload: this.store.snapshot(), refreshHistory });
         }
       } catch (error) {
         this.ws.broadcast({

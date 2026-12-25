@@ -54,7 +54,7 @@ export class StateStore {
       task: codexDiscovery ? agent.task : agent.task ?? previous?.task,
       currentTool: codexDiscovery ? agent.currentTool : agent.currentTool ?? previous?.currentTool,
       lastResult: codexDiscovery ? agent.lastResult ?? previous?.lastResult : previous?.lastResult,
-      activeSince: codexDiscovery ? agent.activeSince : agent.activeSince ?? previous?.activeSince,
+      activeSince: codexDiscovery || agent.provider === 'antigravity' ? agent.activeSince : agent.activeSince ?? previous?.activeSince,
       approval: previous?.approval,
       ...(keepHookState ? {
         status: previous.status,
@@ -459,6 +459,7 @@ function providerLabel(provider: AgentStatus['provider']): string {
     case 'grok': return 'Grok';
     case 'gemini': return 'Gemini';
     case 'opencode': return 'OpenCode';
+    case 'antigravity': return 'Antigravity';
     default: return provider;
   }
 }

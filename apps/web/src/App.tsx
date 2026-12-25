@@ -43,7 +43,8 @@ const historyProviderOptions: Array<{ value: HistoryProviderFilter; label: strin
   { value: 'claude', label: 'Claude' },
   { value: 'codex', label: 'Codex' },
   { value: 'grok', label: 'Grok' },
-  { value: 'opencode', label: 'OpenCode' }
+  { value: 'opencode', label: 'OpenCode' },
+  { value: 'antigravity', label: 'Antigravity' }
 ];
 const themeStorageKey = 'agent-monitor-theme';
 const historyPageSizeStorageKey = 'agent-monitor-history-page-size';
@@ -318,6 +319,16 @@ export function App() {
 
   function handleWsMessage(message: WsMessage) {
     if (message.type === 'snapshot') {
+      // 批量补录只刷新当前页，避免逐条通知和重复请求
+      if (message.refreshHistory) {
+        const query = historyQuery.current;
+        fetchSnapshot(query.search, query.pageSize, query.page * query.pageSize, query.provider, query.sessionId, query.favoritesOnly)
+          .then((next) => {
+            if (query === historyQuery.current) setSnapshot((current) => mergeHistorySnapshot(current, next));
+          })
+          .catch(() => {});
+        if (historyAggregateRef.current) setHistoryAggregateRefresh((count) => count + 1);
+      }
       setSnapshot((current) => {
         const next = normalizeSnapshot(message.payload);
         // Broadcast snapshots use the server default limit; paged history is managed separately.
@@ -580,7 +591,7 @@ export function App() {
               <span>{autoApproveEnabled ? '自动授令·开' : '自动授令·关'}</span>
             </button>
           </div>
-          <p className="panelNote">Claude 与 Grok 可在此授令，Codex 惊鸿一瞥，仍需回命令行应答，OpenCode 不问令事，唯录卷宗</p>
+          <p className="panelNote">Claude 与 Grok 可在此授令，Codex 惊鸿一瞥，仍需回命令行应答，OpenCode 与 Antigravity 的授权请在终端处理</p>
           <div className="approvalList">
             {visibleApprovals.length ? visibleApprovals.map((approval) => (
               <ApprovalCard key={approval.id} approval={approval} onResolve={onResolveApproval} />
@@ -1187,7 +1198,7 @@ function HistoryTable({ rows, offset, activeSessionId, onShowDetail, onToggleFav
 }
 
 function HistoryProviderIdentity({ provider }: { provider: TaskHistory['provider'] }) {
-  const label = provider === 'claude' ? 'Claude' : provider === 'codex' ? 'Codex' : provider === 'grok' ? 'Grok' : provider;
+  const label = providerLabel(provider);
   return (
     <span className={`historyProviderIdentity provider-${provider}`} title={label} aria-label={label}>
       <span className="historyProviderMark" aria-hidden="true">
@@ -1201,7 +1212,7 @@ function HistoryProviderIcon({ provider, size = 14 }: {
   provider: TaskHistory['provider'] | HistoryProviderFilter;
   size?: number;
 }) {
-  if (provider === 'claude' || provider === 'codex' || provider === 'grok' || provider === 'opencode') {
+  if (provider === 'claude' || provider === 'codex' || provider === 'grok' || provider === 'opencode' || provider === 'antigravity') {
     return <span className={`historyProviderGlyph brand-${provider}`} style={{ width: size, height: size }} aria-hidden="true" />;
   }
   if (provider === 'all') return <Layers3 size={size} />;
@@ -1748,6 +1759,9 @@ function historyResumeCommand(row: TaskHistory): string | undefined {
   if (row.provider === 'grok' && !/^\d+$/.test(row.providerInstanceId)) {
     return `grok --resume ${row.providerInstanceId}`;
   }
+  if (row.provider === 'antigravity' && /^[a-f0-9-]{36}$/i.test(row.providerInstanceId)) {
+    return `agy --conversation ${row.providerInstanceId}`;
+  }
   if (row.provider === 'opencode' && row.providerInstanceId.startsWith('ses_')) {
     return `opencode -s ${row.providerInstanceId}`;
   }
@@ -2140,6 +2154,7 @@ function providerLabel(provider: AgentStatus['provider']): string {
     case 'grok': return 'Grok';
     case 'gemini': return 'Gemini';
     case 'opencode': return 'OpenCode';
+    case 'antigravity': return 'Antigravity';
     default: return provider;
   }
 }

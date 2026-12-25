@@ -783,7 +783,7 @@ function parseJsonObject(value: unknown): Record<string, unknown> {
 }
 
 function historyProviderFilter(value: unknown): HistoryProviderFilter {
-  return value === 'claude' || value === 'codex' || value === 'grok' || value === 'opencode' ? value : 'all';
+  return value === 'claude' || value === 'codex' || value === 'grok' || value === 'opencode' || value === 'antigravity' ? value : 'all';
 }
 
 function nullableString(value: unknown): string | undefined {

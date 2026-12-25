@@ -1150,6 +1150,7 @@ input {
 
 .historyTools {
   display: flex;
+  flex-wrap: wrap;
   align-items: center;
   justify-content: flex-end;
   gap: 10px;
@@ -1158,7 +1159,8 @@ input {
 }
 
 .historyProviderFilter {
-  height: 36px;
+  min-height: 36px;
+  flex-wrap: wrap;
   display: inline-flex;
   align-items: center;
   padding: 3px;
@@ -1200,6 +1202,14 @@ input {
 
 .provider-opencode {
   --provider-color: #3b82f6;
+}
+
+.provider-antigravity {
+  --provider-color: #4285f4;
+}
+
+.historyProviderGlyph.brand-antigravity {
+  mask-image: url('/provider-icon/antigravity.svg');
 }
 
 .historyProviderFilter button svg {
