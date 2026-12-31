@@ -1,7 +1,7 @@
 import { useEffect, useLayoutEffect, useMemo, useRef, useState, type PointerEvent as ReactPointerEvent } from 'react';
 import ReactMarkdown from 'react-markdown';
 import remarkGfm from 'remark-gfm';
-import { Bell, Check, ChevronDown, Clock, Copy, Eye, Flame, History, Layers3, Moon, Play, RefreshCw, ScrollText, Search, ShieldAlert, Sparkles, Star, Sun, Terminal, Trash2, Volume2, VolumeX, X, Zap } from 'lucide-react';
+import { Bell, Check, ChevronDown, Clock, Copy, Eye, Flame, Folder, History, Layers3, Moon, Play, RefreshCw, ScrollText, Search, ShieldAlert, Sparkles, Star, Sun, Terminal, Trash2, Volume2, VolumeX, X, Zap } from 'lucide-react';
 import type { AgentState, AgentStatus, ApprovalRequest, DashboardSnapshot, TaskHistory, WsMessage } from '@agent-monitor/shared';
 import { connectWs, deleteHistory, deleteHistoryBatch, deleteHistorySession, fetchHistoryDetail, fetchSessionHistory, fetchSnapshot, resolveApproval, setHistoryFavorite, type HistoryDetail, type HistoryProviderFilter } from './api';
 
@@ -29,6 +29,7 @@ const emptySnapshot: DashboardSnapshot = {
   approvals: [],
   history: [],
   historyTotal: 0,
+  historyCwds: [],
   stats: {
     todayFinished: 0,
     todayError: 0
@@ -82,6 +83,7 @@ export function App() {
   const [search, setSearch] = useState('');
   const [historySessionId, setHistorySessionId] = useState('');
   const [historyProvider, setHistoryProvider] = useState<HistoryProviderFilter>('all');
+  const [historyCwd, setHistoryCwd] = useState('');
   const [historyFavoritesOnly, setHistoryFavoritesOnly] = useState(false);
   const [historyPage, setHistoryPage] = useState(0);
   const [historyPageSize, setHistoryPageSize] = useState(initialHistoryPageSize);
@@ -117,6 +119,7 @@ export function App() {
     pageSize: number;
     provider: HistoryProviderFilter;
     sessionId: string;
+    cwd: string;
     favoritesOnly: boolean;
   }>({
     search: '',
@@ -124,6 +127,7 @@ export function App() {
     pageSize: historyPageSize,
     provider: 'all',
     sessionId: '',
+    cwd: '',
     favoritesOnly: false
   });
   const visibleApprovals = useMemo(
@@ -217,15 +221,12 @@ export function App() {
       pageSize: historyPageSize,
       provider: historyProvider,
       sessionId: historySessionId,
+      cwd: historyCwd,
       favoritesOnly: historyFavoritesOnly
     };
-    const timer = window.setTimeout(() => {
-      fetchSnapshot(search, historyPageSize, historyPage * historyPageSize, historyProvider, historySessionId, historyFavoritesOnly)
-        .then((next) => setSnapshot((current) => mergeHistorySnapshot(current, next)))
-        .catch(() => {});
-    }, 250);
+    const timer = window.setTimeout(reloadHistory, 250);
     return () => window.clearTimeout(timer);
-  }, [search, historyPage, historyPageSize, historyProvider, historySessionId, historyFavoritesOnly]);
+  }, [search, historyPage, historyPageSize, historyProvider, historySessionId, historyFavoritesOnly, historyCwd]);
 
   useEffect(() => {
     setHistoryPageInput(String(historyPage + 1));
@@ -317,16 +318,25 @@ export function App() {
     transientApprovalTimers.current.set(id, timer);
   }
 
+  function reloadHistory() {
+    const query = historyQuery.current;
+    fetchSnapshot(query.search, query.pageSize, query.page * query.pageSize, query.provider, query.sessionId, query.favoritesOnly, query.cwd)
+      .then((next) => {
+        if (query === historyQuery.current) setSnapshot((current) => mergeHistorySnapshot(current, next));
+      })
+      .catch(() => {});
+  }
+
+  function filterHistoryCwd(cwd: string) {
+    setHistoryCwd(cwd);
+    setHistoryPage(0);
+  }
+
   function handleWsMessage(message: WsMessage) {
     if (message.type === 'snapshot') {
       // 批量补录只刷新当前页，避免逐条通知和重复请求
       if (message.refreshHistory) {
-        const query = historyQuery.current;
-        fetchSnapshot(query.search, query.pageSize, query.page * query.pageSize, query.provider, query.sessionId, query.favoritesOnly)
-          .then((next) => {
-            if (query === historyQuery.current) setSnapshot((current) => mergeHistorySnapshot(current, next));
-          })
-          .catch(() => {});
+        reloadHistory();
         if (historyAggregateRef.current) setHistoryAggregateRefresh((count) => count + 1);
       }
       setSnapshot((current) => {
@@ -371,16 +381,12 @@ export function App() {
       return;
     }
     if (message.type === 'history') {
-      const { search: currentSearch, page, pageSize, provider, sessionId, favoritesOnly } = historyQuery.current;
-      const filtered = Boolean(currentSearch.trim() || provider !== 'all' || sessionId || favoritesOnly);
+      const { search: currentSearch, page, pageSize, provider, sessionId, favoritesOnly, cwd } = historyQuery.current;
+      const filtered = Boolean(currentSearch.trim() || provider !== 'all' || sessionId || favoritesOnly || cwd);
       // 收藏/取消收藏的回显广播不代表任务刚完成，不能触发完成通知
       if (message.source !== 'favorite') maybeNotifyHistory(message.payload, highlightNotificationIcon);
       setSnapshot((current) => applyHistoryUpdate(current, message.payload, page, pageSize, !filtered, favoritesOnly));
-      if (filtered) {
-        fetchSnapshot(currentSearch, pageSize, page * pageSize, provider, sessionId, favoritesOnly)
-          .then((next) => setSnapshot((current) => mergeHistorySnapshot(current, next)))
-          .catch(() => {});
-      }
+      if (filtered) reloadHistory();
       // 聚合页正展示该会话时，新完成的事务自动载入（收藏回显不算新记载）
       if (message.source !== 'favorite' && historyAggregateRef.current?.sessionId === message.payload.providerInstanceId) {
         setHistoryAggregateRefresh((count) => count + 1);
@@ -442,8 +448,8 @@ export function App() {
   }
 
   async function refreshHistoryPage(page: number, search: string, sessionId: string) {
-    const { pageSize, provider, favoritesOnly } = historyQuery.current;
-    const load = (target: number) => fetchSnapshot(search, pageSize, target * pageSize, provider, sessionId, favoritesOnly);
+    const { pageSize, provider, favoritesOnly, cwd } = historyQuery.current;
+    const load = (target: number) => fetchSnapshot(search, pageSize, target * pageSize, provider, sessionId, favoritesOnly, cwd);
     let nextPage = page;
     let next = await load(nextPage);
     const lastPage = Math.max(0, Math.ceil(next.historyTotal / pageSize) - 1);
@@ -669,6 +675,7 @@ export function App() {
                   <span>收藏</span>
                 </button>
               </div>
+              <HistoryCwdFilter paths={snapshot.historyCwds} value={historyCwd} onChange={filterHistoryCwd} />
               <label className="searchBox">
                 <Search size={16} />
                 <input
@@ -678,7 +685,7 @@ export function App() {
                     setSearch(event.target.value);
                     setHistoryPage(0);
                   }}
-                  placeholder="查阅卷宗"
+                  placeholder="查阅卷宗或目录"
                 />
                 {search ? (
                   <button
@@ -702,6 +709,8 @@ export function App() {
           rows={snapshot.history}
           offset={historyPage * historyPageSize}
           activeSessionId={historySessionId}
+          activeCwd={historyCwd}
+          onFilterCwd={filterHistoryCwd}
           onShowDetail={onShowHistoryDetail}
           onToggleFavorite={onToggleHistoryFavorite}
           onDelete={onDeleteHistoryRow}
@@ -930,10 +939,131 @@ function ApprovalCard({ approval, onResolve }: { approval: ApprovalRequest; onRe
   );
 }
 
-function HistoryTable({ rows, offset, activeSessionId, onShowDetail, onToggleFavorite, onDelete, onDeleteBatch, onShowSessionAggregate, onShowSessionHistory }: {
+function HistoryCwdFilter({ paths, value, onChange }: {
+  paths: string[];
+  value: string;
+  onChange: (cwd: string) => void;
+}) {
+  const options = ['', ...(value && !paths.includes(value) ? [value, ...paths] : paths)];
+  const [highlight, setHighlight] = useState<string>();
+  const open = highlight !== undefined;
+  const activeIndex = Math.max(0, options.indexOf(highlight ?? value));
+  const menuRef = useRef<HTMLDivElement>(null);
+  const listRef = useRef<HTMLDivElement>(null);
+  const typeahead = useRef({ text: '', time: 0 });
+
+  useLayoutEffect(() => {
+    const menu = menuRef.current;
+    const list = listRef.current;
+    if (!open || !menu || !list) return;
+    const position = () => {
+      const rect = menu.getBoundingClientRect();
+      const below = window.innerHeight - rect.bottom;
+      const above = below < 380 && rect.top > below;
+      list.style.top = above ? 'auto' : 'calc(100% + 6px)';
+      list.style.bottom = above ? 'calc(100% + 6px)' : 'auto';
+      list.style.maxHeight = Math.min(380, Math.max(100, (above ? rect.top : below) - 18)) + 'px';
+      list.style.left = Math.max(12 - rect.left, rect.width - list.offsetWidth) + 'px';
+    };
+    const closeOutside = (event: PointerEvent) => {
+      if (!menu.contains(event.target as Node)) setHighlight(undefined);
+    };
+    position();
+    window.addEventListener('resize', position);
+    window.addEventListener('pointerdown', closeOutside);
+    return () => {
+      window.removeEventListener('resize', position);
+      window.removeEventListener('pointerdown', closeOutside);
+    };
+  }, [open]);
+
+  useLayoutEffect(() => {
+    if (open) listRef.current?.querySelector('[data-highlight]')?.scrollIntoView({ block: 'nearest' });
+  }, [open, activeIndex]);
+
+  function select(path: string) {
+    setHighlight(undefined);
+    if (path !== value) onChange(path);
+  }
+
+  return (
+    <div className="historyCwdMenu" ref={menuRef}>
+      <button
+        type="button"
+        role="combobox"
+        className={`historyCwdFilter${value ? ' active' : ''}`}
+        title={value || '按工作目录筛选'}
+        aria-label={`工作目录 ${value || '全部目录'}`}
+        aria-expanded={open}
+        aria-controls={open ? 'history-cwd-list' : undefined}
+        aria-activedescendant={open ? `history-cwd-${activeIndex}` : undefined}
+        onClick={() => setHighlight(open ? undefined : value)}
+        onBlur={() => setHighlight(undefined)}
+        onKeyDown={(event) => {
+          const key = event.key;
+          if (key === 'Escape') setHighlight(undefined);
+          else if (key === 'Enter' || key === ' ') {
+            if (open) select(options[activeIndex]);
+            else setHighlight(value);
+          } else if (key === 'Home') setHighlight('');
+          else if (key === 'End') setHighlight(options[options.length - 1]);
+          else if (key === 'ArrowDown' || key === 'ArrowUp') {
+            const next = activeIndex + (key === 'ArrowDown' ? 1 : -1);
+            setHighlight(open ? options[Math.max(0, Math.min(options.length - 1, next))] : value);
+          } else if (key.length === 1 && !event.ctrlKey && !event.metaKey && !event.altKey) {
+            const time = Date.now();
+            const text = (time - typeahead.current.time < 600 ? typeahead.current.text : '') + key.toLowerCase();
+            typeahead.current = { text, time };
+            const match = paths.find((path) => directoryName(path).toLowerCase().startsWith(text));
+            if (match) setHighlight(match);
+          } else return;
+          event.preventDefault();
+        }}
+      >
+        <Folder size={15} />
+        <span>{value ? directoryName(value) : '全部目录'}</span>
+        <ChevronDown size={14} />
+      </button>
+      {open ? (
+        <div
+          className="historyCwdList"
+          ref={listRef}
+          id="history-cwd-list"
+          role="listbox"
+          aria-label="工作目录"
+          onMouseDown={(event) => event.preventDefault()}
+        >
+          {options.map((path, index) => (
+            <div
+              key={path}
+              id={`history-cwd-${index}`}
+              role="option"
+              className="historyCwdOption"
+              aria-selected={path === value}
+              data-highlight={index === activeIndex ? '' : undefined}
+              title={path || '全部目录'}
+              onClick={() => select(path)}
+            >
+              {path ? <Folder size={16} /> : <Layers3 size={16} />}
+              <div>
+                <strong>{path ? directoryName(path) : '全部目录'}</strong>
+                {path ? <small>{path}</small> : null}
+              </div>
+              {path === value ? <Check size={16} /> : null}
+            </div>
+          ))}
+        </div>
+      ) : null}
+    </div>
+  );
+}
+
+function HistoryTable({ rows, offset, activeSessionId, activeCwd, onFilterCwd, onShowDetail, onToggleFavorite, onDelete, onDeleteBatch, onShowSessionAggregate, onShowSessionHistory }: {
   rows: TaskHistory[];
   offset: number;
   activeSessionId: string;
+  activeCwd: string;
+  onFilterCwd: (cwd: string) => void;
   onShowDetail: (row: TaskHistory) => void;
   onToggleFavorite: (row: TaskHistory) => void;
   onDelete: (row: TaskHistory) => Promise<boolean>;
@@ -1074,6 +1204,7 @@ function HistoryTable({ rows, offset, activeSessionId, onShowDetail, onToggleFav
               const resumeFeedback = copyFeedback?.id === row.id && copyFeedback.target === 'resume' ? copyFeedback.status : undefined;
               const favorited = Boolean(row.favorited);
               const sessionFiltered = Boolean(row.providerInstanceId) && row.providerInstanceId === activeSessionId;
+              const cwd = row.cwd;
               return (
                 <tr key={row.id} className={favorited ? 'historyFavoriteRow' : undefined}>
                   <td className="historySelectCell">
@@ -1088,7 +1219,21 @@ function HistoryTable({ rows, offset, activeSessionId, onShowDetail, onToggleFav
                   <td><HistoryProviderIdentity provider={row.provider} /></td>
                   <td className="historyTaskCell" title={taskText}>
                     <div className="historyTaskContent">
-                      <span>{taskText || '暂无记载'}</span>
+                      <div className="historyTaskSummary">
+                        {cwd ? (
+                          <button
+                            type="button"
+                            className="historyCwdTag"
+                            title={cwd}
+                            aria-label={`${cwd === activeCwd ? '取消筛选' : '筛选工作目录'} ${cwd}`}
+                            aria-pressed={cwd === activeCwd}
+                            onClick={() => onFilterCwd(cwd === activeCwd ? '' : cwd)}
+                          >
+                            <Folder size={13} /><span>{directoryName(cwd)}</span>
+                          </button>
+                        ) : null}
+                        <span className="historyTaskText">{taskText || '暂无记载'}</span>
+                      </div>
                       <div className="historyTaskActions">
                         <button
                           className="historyCopyButton"
@@ -1228,6 +1373,14 @@ function clampDrawerWidth(width: number) {
   return Math.min(Math.max(width, DRAWER_MIN_WIDTH), max);
 }
 
+function HistoryDirectory({ cwd }: { cwd: string }) {
+  return (
+    <span className="historyCwdTag" title={cwd}>
+      <Folder size={13} aria-label="工作目录" /><span>{directoryName(cwd)}</span>
+    </span>
+  );
+}
+
 function HistoryDetailDrawer({ detail, onClose, onDeleteSession }: {
   detail: HistoryDetail;
   onClose: () => void;
@@ -1353,7 +1506,12 @@ function HistoryDetailDrawer({ detail, onClose, onDeleteSession }: {
                 {debugCopied ? <Check size={15} /> : <Copy size={15} />}
               </button>
             </div>
-            <span>{row.provider.toUpperCase()} · {row.providerInstanceId ?? row.agentId}</span>
+            <div className="historyDetailContext">
+              {row.cwd ? <HistoryDirectory cwd={row.cwd} /> : null}
+              <span title={row.providerInstanceId ?? row.agentId}>
+                {row.provider.toUpperCase()} · {row.providerInstanceId ?? row.agentId}
+              </span>
+            </div>
           </div>
           <div className="historyDetailHeaderActions">
             <button
@@ -1409,6 +1567,7 @@ function HistoryDetailDrawer({ detail, onClose, onDeleteSession }: {
           <DetailField label="会话" value={row.providerInstanceId ?? '-'} />
           <DetailField label="Agent" value={row.agentId} />
           <DetailField label="恢复" value={resumeCommand ?? '-'} />
+          {row.cwd ? <DetailField label="工作目录" value={row.cwd} /> : null}
         </div>
 
         <section className="historyDetailSection">
@@ -1452,6 +1611,7 @@ function SessionAggregateView({ sessionId, provider, refreshSignal, onClose }: {
   onClose: () => void;
 }) {
   const [items, setItems] = useState<TaskHistory[]>();
+  const commonCwd = items?.length && items.every((row) => row.cwd === items[0].cwd) ? items[0].cwd : undefined;
   const [error, setError] = useState('');
   const [loading, setLoading] = useState(true);
   const loadNumberRef = useRef(0);
@@ -1561,7 +1721,10 @@ function SessionAggregateView({ sessionId, provider, refreshSignal, onClose }: {
             <HistoryProviderIdentity provider={provider} />
             <div className="sessionAggregateHeadingText">
               <h2>会话聚合</h2>
-              <span title={sessionId}>{sessionId}</span>
+              <div className="historyDetailContext">
+                {commonCwd ? <HistoryDirectory cwd={commonCwd} /> : null}
+                <span title={sessionId}>{sessionId}</span>
+              </div>
             </div>
           </div>
           <div className="sessionAggregateHeaderActions">
@@ -1598,7 +1761,7 @@ function SessionAggregateView({ sessionId, provider, refreshSignal, onClose }: {
           ) : items?.length ? (
             <>
               {error ? <div className="sessionAggregateError" role="status">刷新失败 {error}</div> : null}
-              {items.map((row) => <SessionAggregateEntry key={row.id} row={row} />)}
+              {items.map((row) => <SessionAggregateEntry key={row.id} row={row} showCwd={!commonCwd} />)}
             </>
           ) : (
             <EmptyState text="此会话暂无记载" compact />
@@ -1609,7 +1772,7 @@ function SessionAggregateView({ sessionId, provider, refreshSignal, onClose }: {
   );
 }
 
-function SessionAggregateEntry({ row }: { row: TaskHistory }) {
+function SessionAggregateEntry({ row, showCwd }: { row: TaskHistory; showCwd: boolean }) {
   const [resultExpanded, setResultExpanded] = useState(false);
   const [resultLong, setResultLong] = useState(false);
   const [resultCopied, setResultCopied] = useState(false);
@@ -1641,6 +1804,7 @@ function SessionAggregateEntry({ row }: { row: TaskHistory }) {
         <StatusBadge status={row.finalStatus} />
         <span>{row.startedAt ? formatDateTime(row.startedAt) : '-'}</span>
         {row.durationMs === undefined ? null : <span>{formatMs(row.durationMs)}</span>}
+        {showCwd && row.cwd ? <HistoryDirectory cwd={row.cwd} /> : null}
       </div>
       {taskText ? <div className="sessionAggregateTaskText">{taskText}</div> : null}
       {resultText ? (
@@ -1796,6 +1960,7 @@ function historyDebugText(detail: HistoryDetail): string {
     `provider: ${row.provider}`,
     `sessionId: ${row.providerInstanceId ?? ''}`,
     `agentId: ${row.agentId}`,
+    `cwd: ${row.cwd ?? ''}`,
     `status: ${row.finalStatus}`,
     `startedAt: ${row.startedAt ?? ''}`,
     `endedAt: ${row.endedAt ?? ''}`,
@@ -2028,6 +2193,7 @@ function normalizeSnapshot(snapshot: DashboardSnapshot): DashboardSnapshot {
     ...snapshot,
     agents: normalizeAgents(snapshot.agents),
     historyTotal: snapshot.historyTotal ?? snapshot.history.length,
+    historyCwds: snapshot.historyCwds ?? [],
     stats: snapshot.stats ?? emptySnapshot.stats
   };
 }
@@ -2036,6 +2202,7 @@ function mergeHistorySnapshot(current: DashboardSnapshot, next: DashboardSnapsho
   return {
     ...current,
     history: next.history,
+    historyCwds: next.historyCwds ?? [],
     historyTotal: next.historyTotal ?? next.history.length
   };
 }
@@ -2159,11 +2326,12 @@ function providerLabel(provider: AgentStatus['provider']): string {
   }
 }
 
+function directoryName(path: string): string {
+  return path.replace(/\\/g, '/').split('/').filter(Boolean).pop() ?? path;
+}
+
 function workspaceName(agent: AgentStatus): string {
-  if (agent.cwd) {
-    const normalized = agent.cwd.replace(/\\/g, '/').replace(/\/+$/, '');
-    return normalized.split('/').filter(Boolean).pop() ?? normalized;
-  }
+  if (agent.cwd) return directoryName(agent.cwd);
   return agent.pid ? `PID ${agent.pid}` : agent.providerInstanceId.slice(0, 8);
 }
 

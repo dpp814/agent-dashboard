@@ -3,6 +3,7 @@ import { readFileSync } from 'node:fs';
 export interface TranscriptTaskStart {
   startedAt: string;
   task: string;
+  cwd?: string;
 }
 
 export function taskStartFromTranscriptFile(path: string, beforeTs?: string): TranscriptTaskStart | undefined {
@@ -15,7 +16,11 @@ export function taskStartFromTranscriptFile(path: string, beforeTs?: string): Tr
       const rowTs = Date.parse(String(row.timestamp ?? ''));
       if (hasCutoff && Number.isFinite(rowTs) && rowTs > cutoff) continue;
       const task = typedPromptText(row);
-      if (task) return { startedAt: Number.isFinite(rowTs) ? String(row.timestamp) : beforeTs ?? new Date().toISOString(), task };
+      if (task) return {
+        startedAt: Number.isFinite(rowTs) ? String(row.timestamp) : beforeTs ?? new Date().toISOString(),
+        task,
+        cwd: typeof row.cwd === 'string' ? row.cwd : undefined
+      };
     }
   } catch {
     return undefined;

@@ -87,6 +87,7 @@ export function syncOpenCodeHistory(provider: OpenCodeProvider, db: AppDatabase)
           agentId,
           provider: 'opencode' as const,
           providerInstanceId: session.id,
+          cwd: session.directory,
           task,
           startedAt,
           endedAt,
@@ -98,6 +99,7 @@ export function syncOpenCodeHistory(provider: OpenCodeProvider, db: AppDatabase)
           db.markProviderHistoryTurnSynced('opencode', session.id, startedAt);
           if (existing.startedAt === startedAt && existing.endedAt === endedAt &&
               existing.task === task && existing.resultSummary === resultSummary) {
+            if (!existing.cwd && session.directory) db.updateHistory(existing.id, { ...existing, cwd: session.directory });
             continue;
           }
           if (existing.endedAt) db.deleteCompletionEvents(agentId, session.id, existing.endedAt);

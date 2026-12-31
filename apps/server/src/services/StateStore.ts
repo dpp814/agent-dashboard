@@ -6,7 +6,7 @@ import { cleanTaskText } from '../util/taskText.js';
 
 export class StateStore {
   private agents = new Map<string, AgentStatus>();
-  private activeTasks = new Map<string, { startedAt: string; task?: string }>();
+  private activeTasks = new Map<string, { startedAt: string; task?: string; cwd?: string }>();
   private approvalWaiters = new Map<string, {
     resolve: (approval: ApprovalRequest | undefined) => void;
     timer: NodeJS.Timeout;
@@ -84,6 +84,7 @@ export class StateStore {
       const payload = event.payload as Record<string, unknown>;
       this.activeTasks.set(agent.id, {
         startedAt: event.ts,
+        cwd: agent.cwd,
         task: getTask(payload, event.ts) ?? agent.task
       });
     }
@@ -125,6 +126,7 @@ export class StateStore {
           agentId: agent.id,
           provider: agent.provider,
           providerInstanceId: agent.providerInstanceId,
+          cwd: activeTask?.cwd || agent.cwd,
           task: cleanTaskText(eventTask ?? activeTask?.task ?? agent.task),
           startedAt,
           endedAt,
@@ -145,7 +147,8 @@ export class StateStore {
     historyOffset = 0,
     historyProvider: HistoryProviderFilter = 'all',
     historySessionId = '',
-    favoritesOnly = false
+    favoritesOnly = false,
+    historyCwd = ''
   ): DashboardSnapshot {
     this.expireOldProviderApprovals();
     this.clearOrphanedApprovalAgents();
@@ -157,8 +160,9 @@ export class StateStore {
         .map((agent, _, visibleAgents) => ({ ...agent, name: displayName(agent, visibleAgents) }))
         .sort((a, b) => b.updatedAt.localeCompare(a.updatedAt)),
       approvals: this.db.listApprovals(),
-      history: this.db.listHistory(search, historyProvider, historyLimit, historyOffset, historySessionId, favoritesOnly),
-      historyTotal: this.db.countHistory(search, historyProvider, historySessionId, favoritesOnly),
+      history: this.db.listHistory(search, historyProvider, historyLimit, historyOffset, historySessionId, favoritesOnly, historyCwd),
+      historyTotal: this.db.countHistory(search, historyProvider, historySessionId, favoritesOnly, historyCwd),
+      historyCwds: this.db.listHistoryCwds(),
       stats: this.db.countTodayHistory(...todayRange()),
       updatedAt: new Date().toISOString()
     };
@@ -617,7 +621,7 @@ function taskFromTranscript(payload: Record<string, unknown>, beforeTs?: string)
   return taskStartFromTranscript(payload, beforeTs)?.task;
 }
 
-function taskStartFromTranscript(payload: Record<string, unknown>, beforeTs?: string): { startedAt: string; task?: string } | undefined {
+function taskStartFromTranscript(payload: Record<string, unknown>, beforeTs?: string): { startedAt: string; task?: string; cwd?: string } | undefined {
   const transcriptPath = String(payload.transcript_path ?? payload.transcriptPath ?? '').trim();
   if (!transcriptPath) return undefined;
   return taskStartFromTranscriptFile(transcriptPath, beforeTs);

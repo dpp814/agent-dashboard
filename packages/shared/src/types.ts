@@ -70,6 +70,7 @@ export interface TaskHistory {
   agentId: string;
   provider: AgentProviderType;
   providerInstanceId?: string;
+  cwd?: string;
   task?: string;
   startedAt?: string;
   endedAt?: string;
@@ -95,6 +96,7 @@ export interface DashboardSnapshot {
   approvals: ApprovalRequest[];
   history: TaskHistory[];
   historyTotal: number;
+  historyCwds: string[];
   stats: DashboardStats;
   updatedAt: string;
 }

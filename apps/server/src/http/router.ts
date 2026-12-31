@@ -44,7 +44,8 @@ export function createRouter(store: StateStore, ws: WebSocketHub) {
           Number(url.searchParams.get('offset') ?? 0),
           historyProviderFilter(url.searchParams.get('provider')),
           url.searchParams.get('sessionId') ?? '',
-          url.searchParams.get('favorites') === '1'
+          url.searchParams.get('favorites') === '1',
+          url.searchParams.get('cwd') ?? ''
         ));
         return;
       }

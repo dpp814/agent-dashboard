@@ -75,6 +75,7 @@ export class AppDatabase {
     `);
     this.addColumnIfMissing('agents', 'active_since', 'TEXT');
     this.addColumnIfMissing('task_history', 'provider_instance_id', 'TEXT');
+    this.addColumnIfMissing('task_history', 'cwd', 'TEXT');
     this.addColumnIfMissing('task_history', 'favorited', 'INTEGER NOT NULL DEFAULT 0');
     this.addColumnIfMissing('task_history', 'favorited_at', 'TEXT');
     this.dedupeCompletionHistory();
@@ -86,6 +87,8 @@ export class AppDatabase {
       ON task_history(provider, ended_at);
       CREATE INDEX IF NOT EXISTS idx_task_history_session_ended
       ON task_history(provider_instance_id, ended_at);
+      CREATE INDEX IF NOT EXISTS idx_task_history_cwd
+      ON task_history(cwd);
       CREATE INDEX IF NOT EXISTS idx_task_history_favorited_at
       ON task_history(favorited, favorited_at);
       CREATE INDEX IF NOT EXISTS idx_agent_events_agent_type_ts
@@ -95,6 +98,7 @@ export class AppDatabase {
     this.backfillMissingCompletionHistory();
     this.dedupeHistoryByTaskStart();
     this.dedupeOpenCodeEvents();
+    this.backfillHistoryCwd();
   }
 
   upsertAgent(agent: AgentStatus): void {
@@ -178,13 +182,14 @@ export class AppDatabase {
   insertHistory(row: Omit<TaskHistory, 'id'>): TaskHistory {
     this.db.prepare(`
       INSERT OR IGNORE INTO task_history (
-        agent_id, provider, provider_instance_id, task, started_at, ended_at, duration_ms, final_status, result_summary
+        agent_id, provider, provider_instance_id, cwd, task, started_at, ended_at, duration_ms, final_status, result_summary
       )
-      VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)
+      VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
     `).run(
       row.agentId,
       row.provider,
       row.providerInstanceId ?? null,
+      row.cwd || null,
       row.task ?? null,
       row.startedAt ?? null,
       row.endedAt ?? null,
@@ -226,13 +231,14 @@ export class AppDatabase {
   updateHistory(id: number, row: Omit<TaskHistory, 'id' | 'favorited' | 'favoritedAt'>): TaskHistory {
     this.db.prepare(`
       UPDATE task_history
-      SET agent_id = ?, provider = ?, provider_instance_id = ?, task = ?, started_at = ?,
+      SET agent_id = ?, provider = ?, provider_instance_id = ?, cwd = COALESCE(NULLIF(cwd, ''), ?), task = ?, started_at = ?,
           ended_at = ?, duration_ms = ?, final_status = ?, result_summary = ?
       WHERE id = ?
     `).run(
       row.agentId,
       row.provider,
       row.providerInstanceId ?? null,
+      row.cwd || null,
       row.task ?? null,
       row.startedAt ?? null,
       row.endedAt ?? null,
@@ -295,7 +301,7 @@ export class AppDatabase {
     return row ? rowToHistory(row) : undefined;
   }
 
-  findLatestTaskStart(agentId: string, beforeTs: string): { startedAt: string; task?: string } | undefined {
+  findLatestTaskStart(agentId: string, beforeTs: string): { startedAt: string; task?: string; cwd?: string } | undefined {
     const row = this.db.prepare(`
       SELECT ts, payload_json FROM agent_events
       WHERE agent_id = ? AND type = 'started' AND ts <= ?
@@ -306,6 +312,7 @@ export class AppDatabase {
     const payload = parseJsonObject(row.payload_json);
     return {
       startedAt: row.ts,
+      cwd: nullableString(payload.cwd ?? payload.directory),
       task: cleanTaskText(payload.prompt ?? payload.task ?? payload.message) ?? taskFromTranscript(payload, row.ts)
     };
   }
@@ -357,35 +364,24 @@ export class AppDatabase {
     return approvals.map((approval) => approval.agentId);
   }
 
-  listHistory(search = '', provider: HistoryProviderFilter = 'all', limit = 50, offset = 0, sessionId = '', favoritesOnly = false): TaskHistory[] {
-    const like = `%${search}%`;
-    const safeProvider = historyProviderFilter(provider);
+  listHistoryCwds(): string[] {
+    return this.db.prepare(`
+      SELECT cwd FROM task_history
+      WHERE cwd IS NOT NULL AND cwd <> ''
+      GROUP BY cwd
+      ORDER BY COUNT(*) DESC, cwd ASC
+    `).all().map((row) => String(row.cwd));
+  }
+
+  listHistory(search = '', provider: HistoryProviderFilter = 'all', limit = 50, offset = 0, sessionId = '', favoritesOnly = false, cwd = ''): TaskHistory[] {
+    const { where, params } = historyFilter(search, provider, sessionId, favoritesOnly, cwd);
     const safeLimit = Math.max(1, Math.min(100, Math.floor(limit)));
     const safeOffset = Math.max(0, Math.floor(offset));
     return this.db.prepare(`
-      SELECT * FROM task_history
-      WHERE (? = 'all' OR provider = ?)
-        AND (? = '' OR provider_instance_id = ?)
-        AND (? = 0 OR favorited = 1)
-        AND (? = '%%' OR task LIKE ? OR provider LIKE ? OR provider_instance_id LIKE ? OR agent_id LIKE ? OR final_status LIKE ? OR result_summary LIKE ?)
+      SELECT * FROM task_history ${where}
       ORDER BY COALESCE(ended_at, started_at) DESC
-      LIMIT ? OFFSET ?
-    `).all(
-      safeProvider,
-      safeProvider,
-      sessionId,
-      sessionId,
-      favoritesOnly ? 1 : 0,
-      like,
-      like,
-      like,
-      like,
-      like,
-      like,
-      like,
-      safeLimit,
-      safeOffset
-    ).map(rowToHistory);
+      LIMIT :limit OFFSET :offset
+    `).all({ ...params, ':limit': safeLimit, ':offset': safeOffset }).map(rowToHistory);
   }
 
   // Full chronological record of one session for the aggregate view.
@@ -400,30 +396,10 @@ export class AppDatabase {
     `).all(safeSessionId).map(rowToHistory);
   }
 
-  countHistory(search = '', provider: HistoryProviderFilter = 'all', sessionId = '', favoritesOnly = false): number {
-    const like = `%${search}%`;
-    const safeProvider = historyProviderFilter(provider);
-    const row = this.db.prepare(`
-      SELECT COUNT(*) AS count FROM task_history
-      WHERE (? = 'all' OR provider = ?)
-        AND (? = '' OR provider_instance_id = ?)
-        AND (? = 0 OR favorited = 1)
-        AND (? = '%%' OR task LIKE ? OR provider LIKE ? OR provider_instance_id LIKE ? OR agent_id LIKE ? OR final_status LIKE ? OR result_summary LIKE ?)
-    `).get(
-      safeProvider,
-      safeProvider,
-      sessionId,
-      sessionId,
-      favoritesOnly ? 1 : 0,
-      like,
-      like,
-      like,
-      like,
-      like,
-      like,
-      like
-    ) as { count: number } | undefined;
-    return row?.count ?? 0;
+  countHistory(search = '', provider: HistoryProviderFilter = 'all', sessionId = '', favoritesOnly = false, cwd = ''): number {
+    const { where, params } = historyFilter(search, provider, sessionId, favoritesOnly, cwd);
+    const row = this.db.prepare(`SELECT COUNT(*) AS count FROM task_history ${where}`).get(params);
+    return Number(row?.count ?? 0);
   }
 
   getHistory(id: number): TaskHistory | undefined {
@@ -573,6 +549,29 @@ export class AppDatabase {
     }
   }
 
+  private backfillHistoryCwd(): void {
+    // 工具可能切换到子目录，只取本轮开始、结束事件，再回退到同一会话的目录。
+    this.db.exec(`
+      UPDATE task_history AS h SET cwd = COALESCE(
+        (SELECT COALESCE(NULLIF(json_extract(e.payload_json, '$.cwd'), ''), NULLIF(json_extract(e.payload_json, '$.directory'), ''))
+         FROM agent_events e
+         WHERE e.agent_id = h.agent_id AND e.provider = h.provider
+           AND e.provider_instance_id = h.provider_instance_id
+           AND e.type = 'started' AND e.ts = h.started_at AND json_valid(e.payload_json)
+         ORDER BY e.id DESC LIMIT 1),
+        (SELECT NULLIF(json_extract(e.payload_json, '$.cwd'), '')
+         FROM agent_events e
+         WHERE e.agent_id = h.agent_id AND e.provider = h.provider
+           AND e.provider_instance_id = h.provider_instance_id
+           AND e.type IN ('finished', 'error') AND e.ts = h.ended_at AND json_valid(e.payload_json)
+         ORDER BY e.id DESC LIMIT 1),
+        (SELECT NULLIF(a.cwd, '') FROM agents a
+         WHERE a.id = h.agent_id AND a.provider = h.provider AND a.provider_instance_id = h.provider_instance_id)
+      )
+      WHERE h.cwd IS NULL OR h.cwd = ''
+    `);
+  }
+
   private backfillZeroDurationHistory(): void {
     const rows = this.db.prepare(`
       SELECT id, agent_id, ended_at FROM task_history
@@ -671,6 +670,7 @@ export class AppDatabase {
         agentId: row.agent_id,
         provider: row.provider,
         providerInstanceId: nullableString(row.provider_instance_id),
+        cwd: started.cwd || nullableString(payload.cwd),
         task,
         startedAt: started.startedAt,
         endedAt: row.ts,
@@ -723,6 +723,7 @@ function rowToHistory(row: Record<string, unknown>): TaskHistory {
     agentId: String(row.agent_id),
     provider: row.provider as TaskHistory['provider'],
     providerInstanceId: nullableString(row.provider_instance_id),
+    cwd: nullableString(row.cwd),
     task: nullableString(row.task),
     startedAt: nullableTimestamp(row.started_at),
     endedAt: nullableString(row.ended_at),
@@ -753,7 +754,7 @@ function compactEventPayload(payload: Record<string, unknown>): Record<string, u
     toolName: nullableString(payload.tool_name ?? payload.toolName ?? payload.name),
     command: nullableString(input.command),
     filePath: nullableString(input.file_path ?? input.filePath ?? input.path),
-    cwd: nullableString(payload.cwd),
+    cwd: nullableString(payload.cwd ?? payload.directory),
     message: truncate(nullableString(payload.message), 240),
     error: truncate(nullableString(payload.error), 240),
     result: truncate(nullableString(payload.result ?? payload.last_assistant_message ?? payload.lastAssistantMessage), 1200)
@@ -780,6 +781,23 @@ function parseJson(value: unknown): unknown {
 function parseJsonObject(value: unknown): Record<string, unknown> {
   const parsed = parseJson(value);
   return parsed && typeof parsed === 'object' && !Array.isArray(parsed) ? parsed as Record<string, unknown> : {};
+}
+
+function historyFilter(search: string, provider: HistoryProviderFilter, sessionId: string, favoritesOnly: boolean, cwd: string) {
+  const where = `WHERE (:provider = 'all' OR provider = :provider)
+    AND (:sessionId = '' OR provider_instance_id = :sessionId)
+    AND (:favoritesOnly = 0 OR favorited = 1)
+    ${cwd ? 'AND cwd = :cwd' : ''}
+    AND (:search = '%%' OR task LIKE :search OR provider LIKE :search OR provider_instance_id LIKE :search
+      OR agent_id LIKE :search OR final_status LIKE :search OR result_summary LIKE :search OR cwd LIKE :search)`;
+  const params: Record<string, string | number> = {
+    ':provider': historyProviderFilter(provider),
+    ':sessionId': sessionId,
+    ':favoritesOnly': favoritesOnly ? 1 : 0,
+    ':search': `%${search}%`
+  };
+  if (cwd) params[':cwd'] = cwd;
+  return { where, params };
 }
 
 function historyProviderFilter(value: unknown): HistoryProviderFilter {

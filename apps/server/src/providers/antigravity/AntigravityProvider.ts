@@ -131,7 +131,7 @@ export class AntigravityProvider implements AgentProvider {
         const task = turn.task;
         const result = turn.answer;
         const history = db.insertHistory({
-          ...identity, task, resultSummary: result, startedAt, endedAt,
+          ...identity, cwd: session.cwd, task, resultSummary: result, startedAt, endedAt,
           durationMs: turn.ended - turn.started, finalStatus: 'finished'
         });
         db.insertEventIfMissing({ ...identity, type: 'started', ts: startedAt, payload: { task, directory: session.cwd } });

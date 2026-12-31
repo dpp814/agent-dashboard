@@ -12,7 +12,8 @@ export async function fetchSnapshot(
   offset = 0,
   provider: HistoryProviderFilter = 'all',
   sessionId = '',
-  favoritesOnly = false
+  favoritesOnly = false,
+  cwd = ''
 ): Promise<DashboardSnapshot> {
   const params = new URLSearchParams({
     search,
@@ -22,6 +23,7 @@ export async function fetchSnapshot(
   });
   if (sessionId) params.set('sessionId', sessionId);
   if (favoritesOnly) params.set('favorites', '1');
+  if (cwd) params.set('cwd', cwd);
   const response = await fetch(`${apiBase}/api/snapshot?${params.toString()}`, { headers: authHeaders });
   if (!response.ok) throw new Error(`Snapshot failed: ${response.status}`);
   return response.json();

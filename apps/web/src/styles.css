@@ -1288,6 +1288,130 @@ input {
   color: var(--warning-text);
 }
 
+.historyCwdMenu {
+  position: relative;
+  min-width: 0;
+  max-width: 200px;
+}
+
+.historyCwdFilter {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  width: 100%;
+  height: 36px;
+  padding: 0 10px;
+  border: 1px solid var(--input-border);
+  border-radius: 8px;
+  background: var(--surface-subtle);
+  color: var(--text-muted);
+  cursor: pointer;
+}
+
+.historyCwdFilter.active {
+  color: var(--info-text);
+  background: var(--info-bg);
+}
+
+.historyCwdFilter:hover,
+.historyCwdFilter[aria-expanded='true'] {
+  border-color: var(--info-strong);
+  color: var(--info-text);
+}
+
+.historyCwdFilter[aria-expanded='true'] svg:last-child {
+  transform: rotate(180deg);
+}
+
+.historyCwdFilter:focus-visible {
+  outline: 2px solid var(--info-strong);
+  outline-offset: 2px;
+}
+
+.historyCwdList {
+  position: absolute;
+  z-index: 15;
+  width: min(368px, 100vw - 24px);
+  overflow-y: auto;
+  overscroll-behavior: contain;
+  scroll-padding-block: 48px 5px;
+  scrollbar-width: thin;
+  scrollbar-color: var(--border-strong) transparent;
+  padding: 5px;
+  border: 1px solid var(--border-strong);
+  border-radius: 12px;
+  background: var(--surface);
+  box-shadow: 0 12px 32px rgb(0 0 0 / 0.2);
+}
+
+.historyCwdOption {
+  display: grid;
+  grid-template-columns: 16px minmax(0, 1fr) 16px;
+  gap: 10px;
+  align-items: center;
+  padding: 8px 10px;
+  border-radius: 7px;
+  color: var(--text-muted);
+  cursor: pointer;
+}
+
+.historyCwdOption:first-child {
+  position: sticky;
+  top: 0;
+  background: var(--surface);
+  box-shadow: 0 -5px var(--surface), 0 4px var(--surface), 0 5px var(--border-soft);
+  margin-bottom: 8px;
+}
+
+.historyCwdOption strong,
+.historyCwdOption small {
+  display: block;
+  line-height: 1.4;
+}
+
+.historyCwdOption strong {
+  font-size: 14px;
+  font-weight: 600;
+  color: var(--text-strong);
+}
+
+.historyCwdOption small {
+  margin-top: 2px;
+  font-size: 12px;
+  color: var(--text-muted);
+}
+
+.historyCwdOption:hover,
+.historyCwdOption[data-highlight] {
+  background: var(--surface-subtle);
+  color: var(--info-text);
+}
+
+.historyCwdOption[aria-selected='true'] {
+  background: color-mix(in srgb, var(--info-bg) 75%, var(--surface));
+  color: var(--info-text);
+}
+
+.historyCwdOption[aria-selected='true'] strong {
+  color: inherit;
+}
+
+.historyCwdFilter:focus-visible + .historyCwdList [data-highlight] {
+  outline: 1px solid var(--info-strong);
+  outline-offset: -1px;
+}
+
+.historyCwdOption strong,
+.historyCwdOption small,
+.historyCwdFilter span,
+.historyCwdTag > span,
+.historyTaskText,
+.historyDetailContext > span:last-child {
+  overflow: hidden;
+  white-space: nowrap;
+  text-overflow: ellipsis;
+}
+
 .searchBox {
   height: 36px;
   display: flex;
@@ -1454,43 +1578,46 @@ table {
 }
 
 .historyTable {
-  min-width: 720px;
+  min-width: 980px;
   table-layout: fixed;
 }
 
+.historyTable :is(th, td) {
+  padding-inline: 8px;
+}
+
 .historyAgentCol {
-  width: 64px;
-}
-
-.historyStatusCol {
-  width: 120px;
-}
-
-.historyEndedCol {
-  width: 180px;
-}
-
-.historyDurationCol {
-  width: 100px;
-}
-
-.historySelectCol {
   width: 44px;
 }
 
-.historyIndexCol {
-  width: 56px;
+.historyStatusCol {
+  width: 72px;
 }
 
-.historyIndexCell {
-  padding-right: 0;
+.historyEndedCol {
+  width: 154px;
+}
+
+.historyDurationCol {
+  width: 94px;
+}
+
+.historySelectCol {
+  width: 38px;
+}
+
+.historyIndexCol {
+  width: 46px;
+}
+
+.historyTable .historyIndexCell {
+  padding-inline: 2px;
   text-align: center;
   color: var(--text-muted);
   font-variant-numeric: tabular-nums;
 }
 
 .historySelectCell {
-  padding-right: 0;
   text-align: center;
 }
 
@@ -1587,18 +1714,47 @@ td {
 .historyTaskContent {
   display: grid;
   grid-template-columns: minmax(0, 1fr) auto;
-  align-items: start;
+  align-items: center;
   gap: 8px;
 }
 
-.historyTaskContent span {
-  display: -webkit-box;
-  line-height: 1.35;
-  overflow: hidden;
-  overflow-wrap: anywhere;
-  word-break: break-word;
-  -webkit-box-orient: vertical;
-  -webkit-line-clamp: 3;
+.historyTaskSummary,
+.historyDetailContext {
+  min-width: 0;
+  display: flex;
+  align-items: center;
+  gap: 9px;
+}
+
+.historyCwdTag {
+  display: inline-flex;
+  align-items: center;
+  flex: none;
+  max-width: min(40%, 156px);
+  gap: 5px;
+  padding: 3px 7px;
+  border: 1px solid var(--border);
+  border-radius: 6px;
+  background: var(--surface-subtle);
+  color: var(--text-muted);
+  font-size: 12px;
+  line-height: 16px;
+}
+
+button.historyCwdTag {
+  cursor: pointer;
+}
+
+button.historyCwdTag:hover,
+.historyCwdTag[aria-pressed='true'] {
+  background: var(--info-bg);
+  color: var(--info-text);
+  border-color: color-mix(in srgb, var(--info-text) 36%, var(--border));
+}
+
+.historyCwdFilter svg,
+.historyCwdTag svg {
+  flex: none;
 }
 
 .historyTaskActions {
@@ -1733,13 +1889,6 @@ td {
 .historyDetailMeta {
   min-width: 0;
   flex: 1;
-}
-
-.historyDetailMeta > span {
-  display: block;
-  overflow: hidden;
-  text-overflow: ellipsis;
-  white-space: nowrap;
 }
 
 .historyDetailHeaderActions {
@@ -1997,6 +2146,7 @@ td {
 .sessionAggregateHeadingText {
   display: flex;
   flex-direction: column;
+  gap: 4px;
   min-width: 0;
 }
 
@@ -2006,10 +2156,7 @@ td {
   color: var(--text-strong);
 }
 
-.sessionAggregateHeadingText span {
-  overflow: hidden;
-  text-overflow: ellipsis;
-  white-space: nowrap;
+.sessionAggregateHeadingText .historyDetailContext {
   font-size: 12px;
   color: var(--text-muted);
 }
@@ -2055,6 +2202,11 @@ td {
   gap: 10px;
   font-size: 12px;
   color: var(--text-muted);
+}
+
+.sessionAggregateEntryMeta .historyCwdTag {
+  flex-shrink: 1;
+  min-width: 0;
 }
 
 .sessionAggregateTaskText {
@@ -2306,6 +2458,15 @@ td {
   white-space: nowrap;
 }
 
+.historyDetailField:last-child:nth-child(odd) {
+  grid-column: 1 / -1;
+}
+
+.historyDetailField:last-child:nth-child(odd) strong {
+  white-space: normal;
+  overflow-wrap: anywhere;
+}
+
 .historyDetailSubhead {
   display: flex;
   align-items: center;
@@ -2384,6 +2545,14 @@ td {
 }
 
 @media (max-width: 560px) {
+  .historyCwdMenu {
+    max-width: none;
+  }
+
+  .historyCwdFilter span {
+    flex: 1;
+  }
+
   .agentGrid {
     grid-template-columns: 1fr;
   }
