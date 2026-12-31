@@ -8,7 +8,9 @@
 - 实时状态看板：修行、候令、待言、圆满、异象、坐化
 - 授令阁：集中展示授权请求，Claude 与 Grok 可在 Web UI 里准行/驳回
 - 自动授令：可选开关，开启后自动准行 Claude 与 Grok 的授权请求（有风险，见 UI Guide 说明）
-- 卷宗：保存近期任务历史，支持搜索、分页、来源筛选、收藏筛选、会话精确筛选、详情查看、恢复命令复制和会话删除
+- 卷宗保存任务历史和工作目录，支持搜索、分页、查看详情、复制恢复命令和删除会话。可按来源、收藏状态、会话和工作目录组合筛选
+- 点击卷宗中的目录标签或从「全部目录」选择完整路径，即可只看该目录下的任务。目录按任务记录数从多到少排列
+- 在卷宗中打开「会话聚合」，可按时间顺序回看同一会话的多轮问答，展开或复制回复。该会话有新任务归档时，面板自动刷新
 - 道友图鉴：统计通知头像使用次数，按修仙境界升级，并支持折叠展示
 - 浏览器通知：任务圆满、任务异常、等待输入、待授权，四类可分别开关，支持传音/静默提示音切换
 - 三套主题：宣纸、夜墨、竹青
@@ -374,7 +376,7 @@ Upgrade rule:
 Task history table:
 
 - 道友: provider
-- 事务: prompt/result summary, with copy task and copy resume command actions
+- 事务 shows the directory name beside the prompt or result summary when available. Hover over the directory tag to see the full path.
 - 境况: final state
 - 归档: end time
 - 耗时: duration
@@ -383,18 +385,29 @@ Toolbar filters:
 
 - Provider filter: single-select among `全部` / `Claude` / `Codex` / `Grok` / `OpenCode` / `Antigravity`
 - Favorite filter: independent toggle between the provider filter and search box; when active, only favorited history rows are queried
-- Search: filters task, provider, session id, agent id, final status, and result summary
+- **Working directory** — Choose a path from `全部目录` or click a row's directory tag to match that exact path. Click the selected tag again or choose `全部目录` to clear the filter. The menu lists directories by task count, highest first.
+- **Search** matches text in the task, provider, session ID, agent ID, final status, result summary, or working directory.
 
-Provider, favorite, search, session, and pagination filters can be combined. Favorite state is stored in SQLite and survives refresh.
+For example, searching for `my-app` can also find replies that mention it in other projects. Select `/work/my-app` in the directory menu to limit results to that directory. You can combine this filter with provider, favorites, session, search, and pagination. Favorite state is stored in SQLite and survives refresh.
 
 Row actions:
 
-- View detail: open a drawer with full result summary, session metadata, resume command, and event timeline
+- Open `卷宗详情` to see the full working directory, result summary, session metadata, resume command, and event timeline.
+- Open [会话聚合](#会话聚合) to read multiple turns in a side drawer while keeping your place in the table.
 - Copy task: copy the prompt/result summary used for display
 - Copy resume command: copy `claude --resume ...`, `codex resume ...`, `grok --resume ...`, `opencode -s ...`, or `agy --conversation ...` when available
 - Session history: filter history by exact session id while keeping the current provider filter
 - Favorite / unfavorite: star toggle at the end of the action group; persists `favorited` on the history row
 - Delete session: remove all task history and events for the session after confirmation
+
+#### 会话聚合
+
+Click the scroll icon (`会话聚合`) on a row with a session ID. The drawer loads the earliest 500 stored turns for that session in chronological order, independent of the table's filters and page. To filter the table itself, use `会话历史`.
+
+- Each turn shows its status, start time, duration, prompt, and reply when available. Use `展开全文` or `收起` for long replies. The copy button copies the full stored reply even when collapsed.
+- A shared working directory appears beside the session ID. If directories vary, each turn shows its own directory tag when available. Hover over a tag to see the full path.
+- The header shows the number of loaded turns and lets you copy the session ID or reload manually. The drawer refreshes when a new turn is archived for this session. It scrolls to the bottom only if you were already near it.
+- Drag the left edge to resize the drawer. The browser remembers its width. Press `Esc` to close it.
 
 ## Data Storage
 
@@ -415,7 +428,9 @@ Stored data:
 - agent snapshots
 - raw hook/discovery events
 - approval requests
-- task history, including favorite flags
+- task history, including favorite flags and the working directory (`task_history.cwd`) when available
+
+The dashboard prefers the directory recorded at the start of each task. On startup, it fills missing paths from the matching start event, then the completion or error event, then the agent record for the same session. OpenCode sync can also recover paths from session metadata. Existing paths are preserved. Tasks with no known path remain visible under `全部目录`.
 
 Agent snapshot rows belong to a process. On startup the server deletes the ones whose pid no longer exists, so a long-running database does not accumulate an entry per session that ever ran. Task history is stored separately and this cleanup never touches it.
 
@@ -436,7 +451,7 @@ rm -rf .agent-monitor
 ### Snapshot
 
 ```http
-GET /api/snapshot?search=&limit=50&offset=0&provider=all&sessionId=&favorites=0
+GET /api/snapshot?search=&limit=50&offset=0&provider=all&sessionId=&favorites=0&cwd=
 ```
 
 Query notes:
@@ -444,12 +459,32 @@ Query notes:
 - `provider`: `all` | `claude` | `codex` | `grok` | `opencode` | `antigravity`
 - `favorites=1`: only return favorited history rows
 - `sessionId`: exact session filter via `provider_instance_id`
+- `cwd` matches the full working directory exactly. Omit it or leave it empty to include all directories.
+- `search` matches partial paths as well as the other searchable fields. When both parameters are set, both conditions must match.
+
+To search for `timeout` within `/work/my-app`, use
+
+```http
+GET /api/snapshot?cwd=%2Fwork%2Fmy-app&search=timeout
+```
+
+Each `history` entry includes `cwd` when known. The snapshot also returns `historyCwds`, an array of distinct, nonempty paths across all stored tasks, independent of the current filters and page. Paths are sorted by descending task count, then by ascending full path for ties.
 
 ### History Detail
 
 ```http
 GET /api/history/:id
 ```
+
+### Session History
+
+```http
+GET /api/history/session?sessionId=example-session-id
+```
+
+Pass the exact `providerInstanceId` from a history row as `sessionId`. The endpoint returns a JSON array of up to 500 history rows, earliest first. It sorts by `endedAt`, falling back to `startedAt` when the end time is missing, then by ascending row `id` for ties. It does not paginate.
+
+A missing or blank `sessionId` returns HTTP 400. A valid ID with no matching history returns `[]`. For longer sessions, use [Snapshot](#snapshot) with `sessionId`, `limit`, and `offset` to page through the history, newest first.
 
 ### History Favorite
 
