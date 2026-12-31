@@ -1209,7 +1209,7 @@ input {
 }
 
 .historyProviderGlyph.brand-antigravity {
-  mask-image: url('/provider-icon/antigravity.svg');
+  background: url('/provider-icon/antigravity.svg') center / contain no-repeat;
 }
 
 .historyProviderFilter button svg {
